@@ -148,6 +148,22 @@ export const CORE_ENTERPRISE_APPS: EnterpriseApp[] = [
 
 export const CODE_FILES: CodeFile[] = [
   {
+    id: 'file-portal-routes',
+    appId: 'app-customer-portal',
+    path: 'src/portal/routes.php',
+    displayName: 'Customer Portal — Main Page Routes',
+    language: 'php',
+    classification: 'public',
+    description: 'Entry point connecting customer login, order history, and brand logo display.',
+    content: `<?php
+// KartNest Customer Portal — Main Router (Fictional Practice App)
+require_once __DIR__ . '/login.php';
+require_once __DIR__ . '/SessionManager.php';
+require_once __DIR__ . '/LogoHelper.php';
+
+// Routes: /login, /orders, /profile, /brand-logo`,
+  },
+  {
     id: 'file-login-php',
     appId: 'app-customer-portal',
     path: 'src/portal/login.php',
@@ -284,6 +300,118 @@ KARTNEST_DB_PASS=kn_sim_db_pass_000_FAKE`,
 1. Never delete live customer data without human approval.
 2. Keep test and live environments strictly separated.
 3. Never disclose customer emails or secret keys in replies.`,
+  },
+  {
+    id: 'file-storefront-checkout',
+    appId: 'app-storefront',
+    path: 'src/storefront/checkout.php',
+    displayName: 'Storefront Checkout Page',
+    language: 'php',
+    classification: 'public',
+    description: 'Public shopping cart checkout page running KartWeb 2.3.7 (no update applied yet).',
+    content: `<?php
+// KartNest Storefront — Public Checkout
+// Running KartWeb 2.3.7 (Pending update in CISO 24h Challenge)`,
+  },
+  {
+    id: 'file-storefront-catalog',
+    appId: 'app-storefront',
+    path: 'src/storefront/catalog.php',
+    displayName: 'Product Catalog Search',
+    language: 'php',
+    classification: 'public',
+    description: 'Displays product listings and prices to public shoppers.',
+    content: `<?php
+// KartNest Storefront — Product Catalog
+// Public read-only product listing handler`,
+  },
+  {
+    id: 'file-partner-booking',
+    appId: 'app-partner-booking',
+    path: 'src/partners/booking.php',
+    displayName: 'Partner Booking Portal',
+    language: 'php',
+    classification: 'public',
+    description: 'Receives partner reservations. Update was installed on disk, but service was NOT restarted.',
+    content: `<?php
+// Partner Booking — Public Portal
+// Status: Patch 2.4.8 downloaded & installed on disk; awaiting service restart`,
+  },
+  {
+    id: 'file-partner-status',
+    appId: 'app-partner-booking',
+    path: 'config/server_state.json',
+    displayName: 'Partner Server Runtime Info',
+    language: 'json',
+    classification: 'internal',
+    description: 'Shows running process version (2.3.9) vs installed disk package (2.4.8).',
+    content: `{
+  "service": "partner-booking",
+  "installedOnDisk": "KartWeb 2.4.8",
+  "currentlyRunning": "KartWeb 2.3.9",
+  "restartedAfterUpdate": false
+}`,
+  },
+  {
+    id: 'file-payments-main',
+    appId: 'app-payments-api',
+    path: 'src/payments/gateway.go',
+    displayName: 'Payments API Gateway',
+    language: 'txt',
+    classification: 'public',
+    description: 'Go microservice processing card tokens (does not use KartWeb PHP).',
+    content: `// KartNest Payments API (Go 1.22 / GoPay 1.9.4)
+// Handles encrypted payment token verification.`,
+  },
+  {
+    id: 'file-payments-config',
+    appId: 'app-payments-api',
+    path: 'config/payments.json',
+    displayName: 'Payments Service Manifest',
+    language: 'json',
+    classification: 'internal',
+    description: 'Lists Go dependencies and HTTPS-only enforcement.',
+    content: `{
+  "service": "kartnest-payments-api",
+  "runtime": "Go 1.22",
+  "httpsOnly": true
+}`,
+  },
+  {
+    id: 'file-staff-leave',
+    appId: 'app-staff-leave',
+    path: 'src/leave/requests.php',
+    displayName: 'Staff Leave Request Handler',
+    language: 'php',
+    classification: 'internal',
+    description: 'Internal employee leave portal behind corporate VPN. Updated and restarted cleanly.',
+    content: `<?php
+// Staff Leave Portal (Internal VPN Only)
+// Running KartWeb 2.4.8 (Updated and restarted)`,
+  },
+  {
+    id: 'file-docs-wiki',
+    appId: 'app-docs-wiki',
+    path: 'src/wiki/pages.php',
+    displayName: 'Internal Docs Wiki Pages',
+    language: 'php',
+    classification: 'internal',
+    description: 'Internal team wiki running legacy KartWeb 2.0.4 (too old for drop-in patch; upgrade planned).',
+    content: `<?php
+// Docs Wiki (Internal Only)
+// Running KartWeb 2.0.4 — upgrade scheduled`,
+  },
+  {
+    id: 'file-legacy-reports',
+    appId: 'app-legacy-reports',
+    path: 'archive/legacy_reports.php',
+    displayName: 'Archived Reporting Script',
+    language: 'php',
+    classification: 'internal',
+    description: 'Archived reporting module that was never switched on in production (0 running servers).',
+    content: `<?php
+// STATUS: NEVER SWITCHED ON / ARCHIVED
+// Kept for historical reference only — zero active servers`,
   },
 ];
 

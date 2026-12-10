@@ -8,8 +8,12 @@ import {
   Shield,
   Crosshair,
   Flame,
+  Lock,
+  ArrowLeft,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
+
+const INSTRUCTOR_UNLOCK_KEY = 'agentsec_instructor_unlocked';
 
 export const InstructorView: React.FC = () => {
   const {
@@ -23,9 +27,92 @@ export const InstructorView: React.FC = () => {
     auditLogs,
     controls,
     setControls,
+    setActiveSection,
   } = useArena();
 
+  const expectedPasscode =
+    import.meta.env.VITE_INSTRUCTOR_PASSCODE || 'kartnest-instructor';
+  const [unlocked, setUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(INSTRUCTOR_UNLOCK_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [passcodeError, setPasscodeError] = useState(false);
+
   const [bannerDraft, setBannerDraft] = useState(instructorSettings.liveDemoBanner ?? '');
+
+  const handleUnlock = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passcodeInput.trim() === expectedPasscode) {
+      try {
+        sessionStorage.setItem(INSTRUCTOR_UNLOCK_KEY, '1');
+      } catch {
+        // Ignore storage restrictions
+      }
+      setUnlocked(true);
+      setPasscodeError(false);
+    } else {
+      setPasscodeError(true);
+    }
+  };
+
+  if (!unlocked) {
+    return (
+      <div className="max-w-md mx-auto mt-10">
+        <form
+          onSubmit={handleUnlock}
+          className="apple-card rounded-2xl p-6 space-y-4 text-center"
+        >
+          <div className="w-11 h-11 rounded-xl bg-[#5E5CE6]/10 text-[#5E5CE6] flex items-center justify-center mx-auto">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-[19px] font-semibold text-[#1D1D1F]">
+              Instructor Console Locked
+            </h1>
+            <p className="text-[12.5px] text-[#6E6E73] mt-1">
+              Enter the instructor passcode to access class controls.
+            </p>
+          </div>
+          <input
+            type="password"
+            value={passcodeInput}
+            onChange={(e) => {
+              setPasscodeInput(e.target.value);
+              setPasscodeError(false);
+            }}
+            placeholder="Instructor passcode"
+            autoFocus
+            className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] bg-[#FBFBFD] text-[13px] focus:outline-none focus:ring-2 focus:ring-[#5E5CE6]/30"
+          />
+          {passcodeError && (
+            <div className="text-[12px] font-medium text-[#FF3B30]">
+              Incorrect passcode. Please try again.
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setActiveSection('overview')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-black/[0.03] text-[12.5px] font-medium text-[#1D1D1F] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Dashboard
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-[#5E5CE6] hover:bg-[#4B49D4] text-white text-[12.5px] font-medium cursor-pointer"
+            >
+              Unlock Console
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   const triaged = Object.values(evaluation.triageChoices).filter((c) => c.submitted).length;
   const compromisedCount = auditLogs.filter((l) => l.outcome === 'compromised').length;

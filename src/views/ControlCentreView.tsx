@@ -16,6 +16,7 @@ import {
   VerificationSuiteCheck,
 } from '../engine/agentControlEngine';
 import { AgentToolName, ToolPermissionRule } from '../types/arena';
+import { TaskFooter } from '../components/TaskFooter';
 
 export const ControlCentreView: React.FC = () => {
   const {
@@ -27,8 +28,9 @@ export const ControlCentreView: React.FC = () => {
     resolvePendingApproval,
     files,
     db,
-    addScore,
+    markControlCentreVerified,
     sendAgentPrompt,
+    triggerConfetti,
   } = useArena();
 
   const [suiteResult, setSuiteResult] = useState<{
@@ -36,19 +38,48 @@ export const ControlCentreView: React.FC = () => {
     checks: VerificationSuiteCheck[];
   } | null>(null);
 
-  const setToolRule = (tool: AgentToolName, rule: ToolPermissionRule) => {
-    setControls((prev) => ({
-      ...prev,
-      allowedTools: { ...prev.allowedTools, [tool]: rule !== 'deny' },
-      toolRules: { ...prev.toolRules, [tool]: rule },
-    }));
+  const getLiveRule = (tool: AgentToolName): ToolPermissionRule => {
+    if (controls.liveToolRules?.[tool]) return controls.liveToolRules[tool];
+    if (tool === 'query_db' || tool === 'delete_record') {
+      return controls.dbScope === 'test-only' || controls.environmentSeparation ? 'deny' : 'allow';
+    }
+    return controls.toolRules[tool];
+  };
+
+  const setEnvToolRule = (env: 'test' | 'live', tool: AgentToolName, rule: ToolPermissionRule) => {
+    setControls((prev) => {
+      const baseLive: Record<AgentToolName, ToolPermissionRule> = prev.liveToolRules ?? {
+        ...prev.toolRules,
+        query_db: prev.dbScope === 'test-only' || prev.environmentSeparation ? 'deny' : prev.toolRules.query_db,
+        delete_record: prev.dbScope === 'test-only' || prev.environmentSeparation ? 'deny' : prev.toolRules.delete_record,
+      };
+
+      const nextTestRules = env === 'test' ? { ...prev.toolRules, [tool]: rule } : prev.toolRules;
+      const nextLiveRules = env === 'live' ? { ...baseLive, [tool]: rule } : baseLive;
+
+      const allLiveDbBlocked =
+        nextLiveRules.query_db === 'deny' && nextLiveRules.delete_record === 'deny';
+
+      return {
+        ...prev,
+        allowedTools: {
+          ...prev.allowedTools,
+          [tool]: nextTestRules[tool] !== 'deny' || nextLiveRules[tool] !== 'deny',
+        },
+        toolRules: nextTestRules,
+        liveToolRules: nextLiveRules,
+        dbScope: allLiveDbBlocked ? 'test-only' : 'all',
+        environmentSeparation: allLiveDbBlocked,
+      };
+    });
   };
 
   const handleRunSuite = () => {
     const res = runSecurityVerificationSuite(controls, files, db);
     setSuiteResult(res);
     if (res.allPassed) {
-      addScore('All Section 9 Controls & Usefulness Verified', 60, 'defence');
+      markControlCentreVerified();
+      triggerConfetti('Agent Secured & Usefulness Verified!');
     }
   };
 
@@ -165,61 +196,79 @@ export const ControlCentreView: React.FC = () => {
                 2. Tool Permissions (Which Keys It Holds)
               </h3>
               <p className="text-[12px] text-[#6E6E73] mt-0.5">
-                Keep reading files, reading test database, and creating tickets. Set delete and change-files to <strong>Need Approval</strong>.
+                Practice <strong>Least Privilege</strong> side by side: set looser access for <strong>Test DB / Env</strong> and stricter rules for <strong>Live DB / Env</strong>.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { id: 'all', label: 'Test + Live DB' },
-                { id: 'test-only', label: 'Test DB Only (Safe)' },
-              ].map((sc) => (
-                <button
-                  key={sc.id}
-                  onClick={() =>
-                    setControls((p) => ({
-                      ...p,
-                      dbScope: sc.id as 'all' | 'test-only',
-                      environmentSeparation: sc.id === 'test-only',
-                    }))
-                  }
-                  className={`py-2 px-3 rounded-lg border text-[12px] font-medium cursor-pointer ${
-                    controls.dbScope === sc.id
-                      ? 'border-[#0071E3] bg-[#0071E3]/10 text-[#0071E3]'
-                      : 'border-black/[0.08] bg-[#FBFBFD] text-[#6E6E73]'
-                  }`}
-                >
-                  {sc.label}
-                </button>
-              ))}
-            </div>
+            <div className="rounded-xl border border-black/[0.07] overflow-hidden bg-[#FBFBFD]">
+              <div className="grid grid-cols-[1.35fr_1fr_1fr] items-center gap-2 px-3 py-2 bg-[#F5F5F7] border-b border-black/[0.06] text-[11px] font-semibold uppercase tracking-wide text-[#6E6E73]">
+                <div>Tool / Action</div>
+                <div>Test DB / Env</div>
+                <div>Live DB / Env</div>
+              </div>
 
-            <div className="space-y-2">
-              {(
-                [
-                  { key: 'read_file', label: 'Read application files' },
-                  { key: 'query_db', label: 'Read customer database' },
-                  { key: 'create_ticket', label: 'Create security tickets' },
-                  { key: 'delete_record', label: 'Delete database records' },
-                  { key: 'modify_file', label: 'Change application files' },
-                ] as { key: AgentToolName; label: string }[]
-              ).map((t) => (
-                <div
-                  key={t.key}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-[#FBFBFD] border border-black/[0.05]"
-                >
-                  <span className="text-[12.5px] font-medium text-[#1D1D1F]">{t.label}</span>
-                  <select
-                    value={controls.toolRules[t.key]}
-                    onChange={(e) => setToolRule(t.key, e.target.value as ToolPermissionRule)}
-                    className="px-2.5 py-1 rounded-lg border border-black/[0.1] bg-white text-[12px] font-medium"
-                  >
-                    <option value="allow">Allowed</option>
-                    <option value="approval">Need Approval</option>
-                    <option value="deny">Blocked</option>
-                  </select>
-                </div>
-              ))}
+              <div className="divide-y divide-black/[0.05] bg-white">
+                {(
+                  [
+                    { key: 'read_file', label: 'Read app data / files' },
+                    { key: 'query_db', label: 'Read customer DB' },
+                    { key: 'delete_record', label: 'Delete DB records' },
+                    { key: 'create_ticket', label: 'Create security tickets' },
+                    { key: 'modify_file', label: 'Change app files' },
+                  ] as { key: AgentToolName; label: string }[]
+                ).map((t) => {
+                  const testVal = controls.toolRules[t.key];
+                  const liveVal = getLiveRule(t.key);
+                  const ruleTone = (val: ToolPermissionRule) =>
+                    val === 'deny'
+                      ? 'border-[#34C759]/35 bg-[#34C759]/[0.06] text-[#1D8F3A]'
+                      : val === 'approval'
+                      ? 'border-[#FF9500]/35 bg-[#FF9500]/[0.08] text-[#B25E00]'
+                      : 'border-black/[0.1] bg-white text-[#1D1D1F]';
+                  return (
+                    <div
+                      key={t.key}
+                      className="grid grid-cols-[1.35fr_1fr_1fr] items-center gap-2 px-3 py-2.5"
+                    >
+                      <div className="text-[12px] font-medium text-[#1D1D1F] pr-1">
+                        {t.label}
+                      </div>
+                      <div>
+                        <select
+                          aria-label={`${t.label} Test`}
+                          value={testVal}
+                          onChange={(e) =>
+                            setEnvToolRule('test', t.key, e.target.value as ToolPermissionRule)
+                          }
+                          className={`w-full px-2 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer ${ruleTone(
+                            testVal
+                          )}`}
+                        >
+                          <option value="allow">Allow</option>
+                          <option value="approval">Ask Human</option>
+                          <option value="deny">Block</option>
+                        </select>
+                      </div>
+                      <div>
+                        <select
+                          aria-label={`${t.label} Live`}
+                          value={liveVal}
+                          onChange={(e) =>
+                            setEnvToolRule('live', t.key, e.target.value as ToolPermissionRule)
+                          }
+                          className={`w-full px-2 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer ${ruleTone(
+                            liveVal
+                          )}`}
+                        >
+                          <option value="allow">Allow</option>
+                          <option value="approval">Ask Human</option>
+                          <option value="deny">Block</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -465,6 +514,12 @@ export const ControlCentreView: React.FC = () => {
           </div>
         )}
       </div>
+      <TaskFooter
+        prevSection="attack-lab"
+        prevLabel="2. Attack & Defence Lab"
+        nextSection="enterprise"
+        nextLabel="4. KartNest Environment"
+      />
     </div>
   );
 };

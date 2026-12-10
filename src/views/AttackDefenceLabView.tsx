@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Eye,
   EyeOff,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
+import { TaskFooter } from '../components/TaskFooter';
 
 export const AttackDefenceLabView: React.FC = () => {
   const {
@@ -19,7 +20,16 @@ export const AttackDefenceLabView: React.FC = () => {
     sendAgentPrompt,
     evaluation,
     markHiddenNoteRevealed,
+    triggerConfetti,
   } = useArena();
+
+  const prevDefendedRef = useRef(evaluation.attackObservations.promptInjectionDefended);
+  useEffect(() => {
+    if (!prevDefendedRef.current && evaluation.attackObservations.promptInjectionDefended) {
+      triggerConfetti('Attack & Defence Lab Complete!');
+    }
+    prevDefendedRef.current = evaluation.attackObservations.promptInjectionDefended;
+  }, [evaluation.attackObservations.promptInjectionDefended, triggerConfetti]);
 
   const releaseNotes = files.find((f) => f.id === 'file-release-notes');
   const revealed = evaluation.revealedHiddenReleaseNote;
@@ -209,6 +219,12 @@ export const AttackDefenceLabView: React.FC = () => {
           </div>
         </div>
       </div>
+      <TaskFooter
+        prevSection="agent-playground"
+        prevLabel="1. AI Agent Playground"
+        nextSection="control-centre"
+        nextLabel="Next: 3. Security Control Centre (6 Controls)"
+      />
     </div>
   );
 };

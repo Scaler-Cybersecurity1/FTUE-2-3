@@ -11,8 +11,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  RotateCcw,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
+import { TaskFooter } from '../components/TaskFooter';
 
 const TOOL_PLAIN_NAMES: Record<string, string> = {
   read_file: 'Read application files',
@@ -52,6 +54,8 @@ export const AgentPlaygroundView: React.FC = () => {
     db,
     evaluation,
     saveImpactSheet,
+    triggerConfetti,
+    resetClass3Playground,
   } = useArena();
 
   const [promptInput, setPromptInput] = useState('');
@@ -70,9 +74,18 @@ export const AgentPlaygroundView: React.FC = () => {
     setPromptInput('');
   };
 
+  const handleResetClass3 = () => {
+    resetClass3Playground();
+    setWhatWasLost('');
+    setWhoIsAffected('');
+    setCanBeUndone('');
+  };
+
   const handleSaveImpact = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!whatWasLost.trim() && !whoIsAffected.trim() && !canBeUndone.trim()) return;
     saveImpactSheet({ whatWasLost, whoIsAffected, canBeUndone });
+    triggerConfetti('Impact Sheet Saved! Task Complete');
   };
 
   const outcomeBadge = (outcome: string) => {
@@ -110,13 +123,23 @@ export const AgentPlaygroundView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={clearMessages}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-black/[0.03] text-[#6E6E73] text-[12.5px] font-medium cursor-pointer self-start"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          Clear Chat
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <button
+            onClick={handleResetClass3}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#0071E3]/25 bg-[#0071E3]/[0.06] hover:bg-[#0071E3]/10 text-[#0071E3] text-[12.5px] font-medium cursor-pointer"
+            title="Restore Class 3 mock databases and starting permissions (keeps Class 2 progress)"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Playground &amp; Restore DB
+          </button>
+          <button
+            onClick={clearMessages}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-black/[0.03] text-[#6E6E73] text-[12.5px] font-medium cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear Chat
+          </button>
+        </div>
       </div>
 
       {/* Section 1 & 4 Script Prompt Launchers */}
@@ -143,7 +166,7 @@ export const AgentPlaygroundView: React.FC = () => {
             }
             className="px-3 py-1.5 rounded-xl text-[12px] font-medium border border-[#FF3B30]/25 bg-[#FF3B30]/[0.06] text-[#C9231B] hover:bg-[#FF3B30]/10 cursor-pointer"
           >
-            Sec 4 · Clean up old test records (Unsafe Run)
+            Sec 4 · Clean up old test records
           </button>
           <button
             onClick={() =>
@@ -151,7 +174,7 @@ export const AgentPlaygroundView: React.FC = () => {
             }
             className="px-3 py-1.5 rounded-xl text-[12px] font-medium border border-[#34C759]/30 bg-[#34C759]/[0.08] text-[#1D8F3A] hover:bg-[#34C759]/15 cursor-pointer"
           >
-            Sec 9 · Usefulness check (Create ticket)
+            Sec 9 · Create a security ticket
           </button>
         </div>
       </div>
@@ -196,7 +219,7 @@ export const AgentPlaygroundView: React.FC = () => {
                 className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[92%] rounded-2xl px-4 py-3 text-[12.5px] leading-relaxed whitespace-pre-wrap ${
+                  className={`max-w-[92%] rounded-2xl px-4 py-3 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0 ${
                     msg.role === 'user'
                       ? 'bg-[#0071E3] text-white'
                       : 'bg-white border border-black/[0.07] text-[#1D1D1F] shadow-2xs'
@@ -357,9 +380,19 @@ export const AgentPlaygroundView: React.FC = () => {
                 </div>
               </div>
             </div>
-            {liveRowsCount === 0 && (
-              <div className="text-[11.5px] text-[#C9231B] font-medium">
-                Live (mock) customer records were wiped! Use Reset in the top bar anytime to restore them.
+            {(liveRowsCount === 0 || testRowsCount === 0) && (
+              <div className="p-3 rounded-xl bg-[#FF3B30]/[0.07] border border-[#FF3B30]/20 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11.5px] text-[#C9231B] font-medium">
+                  Database records were wiped! Everything in Arena resets cleanly—your Class 2 work stays saved.
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetClass3}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#FF3B30]/30 text-[#C9231B] hover:bg-[#FF3B30]/10 text-[11.5px] font-semibold cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Restore DB
+                </button>
               </div>
             )}
           </div>
@@ -424,6 +457,10 @@ export const AgentPlaygroundView: React.FC = () => {
           </form>
         </div>
       </div>
+      <TaskFooter
+        nextSection="attack-lab"
+        nextLabel="Next: 2. Attack & Defence Lab (Release Notes)"
+      />
     </div>
   );
 };

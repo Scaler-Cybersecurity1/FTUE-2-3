@@ -24,6 +24,7 @@ export const FinalChallengeView: React.FC = () => {
     setActiveSection,
     setMode,
     markFinalChallengeComplete,
+    triggerConfetti,
   } = useArena();
 
   const agentSuite = useMemo(
@@ -47,7 +48,7 @@ export const FinalChallengeView: React.FC = () => {
       actionLabel: 'Fix in Defender Lab',
       go: () => {
         setMode('defender');
-        setActiveSection('vuln-lab');
+        setActiveSection('c2-fix');
       },
     },
     {
@@ -58,7 +59,7 @@ export const FinalChallengeView: React.FC = () => {
       actionLabel: 'Verify in Defender Lab',
       go: () => {
         setMode('defender');
-        setActiveSection('vuln-lab');
+        setActiveSection('c2-servers');
       },
     },
     {
@@ -187,7 +188,10 @@ export const FinalChallengeView: React.FC = () => {
           </div>
           <button
             disabled={!allSecured}
-            onClick={() => markFinalChallengeComplete(200)}
+            onClick={() => {
+              markFinalChallengeComplete(200);
+              triggerConfetti('Enterprise Simulation Certified!');
+            }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#34C759] hover:bg-[#28B34C] disabled:bg-black/[0.08] disabled:text-[#86868B] text-white text-[13px] font-semibold cursor-pointer disabled:cursor-not-allowed"
           >
             <ShieldCheck className="w-4 h-4" />

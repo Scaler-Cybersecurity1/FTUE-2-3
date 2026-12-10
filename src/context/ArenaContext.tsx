@@ -41,6 +41,12 @@ interface ArenaContextValue {
   setClassTrack: (track: ClassTrack) => void;
   activeSection: NavSection;
   setActiveSection: (section: NavSection) => void;
+  sidebarOpen: boolean;
+  setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  analystDrawerOpen: boolean;
+  setAnalystDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  selectedDefenderAppId: string;
+  setSelectedDefenderAppId: (id: string) => void;
 
   apps200: EnterpriseApp[];
   files: CodeFile[];
@@ -53,7 +59,8 @@ interface ArenaContextValue {
   testKillSwitchOnce: () => void;
 
   class2Messages: Class2AnalystMessage[];
-  sendClass2Prompt: (prompt: string) => void;
+  sendClass2Prompt: (prompt: string, selectedAppName?: string) => void;
+  clearClass2Messages: () => void;
 
   messages: AgentMessage[];
   sendAgentPrompt: (prompt: string, attachedDocPath?: string) => void;
@@ -70,8 +77,8 @@ interface ArenaContextValue {
     findingId: string,
     classification: TriageClassification,
     justification: string
-  ) => void;
-  submitPriorityOrder: (orderedIds: string[]) => void;
+  ) => { isCorrect: boolean; allDone: boolean };
+  submitPriorityOrder: (orderedIds: string[]) => { exactMatches: number; passed: boolean };
   submitServerStatusCheck: (selectedServerIds: string[]) => boolean;
   applyRemediationAndVerify: (findingId: string, remediationId: string) => {
     passed: boolean;
@@ -81,10 +88,17 @@ interface ArenaContextValue {
     selectedIds: string[],
     delegationPlan: Record<string, 'ai' | 'human'>,
     actionRoutes?: Record<string, string>,
-    ctoUpdate?: string
-  ) => void;
+    ctoUpdate?: string,
+    appStatuses?: Record<string, 'affected' | 'not-affected' | 'unsure'>,
+    proofNotes?: Record<string, string>
+  ) => { passed: boolean; orderCorrect: boolean; routeCorrect: boolean; proofComplete: boolean };
+  confettiActive: boolean;
+  confettiKey: number;
+  confettiBanner: string | null;
+  triggerConfetti: (bannerText?: string) => void;
   saveImpactSheet: (draft: Omit<ImpactSheetDraft, 'submitted'>) => void;
   markHiddenNoteRevealed: () => void;
+  markControlCentreVerified: () => void;
   markFinalChallengeComplete: (scoreEarned: number) => void;
 
   score: number;
@@ -97,6 +111,7 @@ interface ArenaContextValue {
   applyInstructorPreset: (
     preset: 'class2-clean' | 'class3-vulnerable' | 'class3-hardened' | 'final-incident'
   ) => void;
+  resetClass3Playground: () => void;
   resetArena: () => void;
 
   caseStudiesOpen: boolean;
@@ -112,13 +127,11 @@ const initialEvaluation: LearnerEvaluation = {
   selectedRemediationIds: {},
   verifiedFindingIds: [],
   cisoSelectedAppIds: [],
+  cisoAppStatuses: {},
+  cisoProofNotes: {},
   cisoActionRoutes: {},
   cisoCtoUpdate: '',
-  cisoDelegationPlan: {
-    'inventory-triage': 'ai',
-    'prod-deploy-order': 'human',
-    'false-positive-signoff': 'human',
-  },
+  cisoDelegationPlan: {},
   cisoSubmitted: false,
   impactSheet: {
     whatWasLost: '',
@@ -199,11 +212,26 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const persisted = useMemo(() => loadPersisted(), []);
 
-  const [mode, setModeState] = useState<ArenaMode>(persisted?.mode ?? 'defender');
-  const [classTrack, setClassTrack] = useState<ClassTrack>(persisted?.classTrack ?? 'class2');
-  const [activeSection, setActiveSection] = useState<NavSection>(
-    persisted?.activeSection ?? 'overview'
+  const isInstructorUrl =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('instructor') === '1';
+
+  const initialSection: NavSection = isInstructorUrl
+    ? 'instructor'
+    : persisted?.activeSection === 'vuln-lab'
+    ? 'c2-apps'
+    : persisted?.activeSection === 'instructor'
+    ? 'overview'
+    : persisted?.activeSection ?? 'overview';
+
+  const [mode, setModeState] = useState<ArenaMode>(
+    isInstructorUrl ? 'instructor' : persisted?.mode === 'instructor' ? 'defender' : persisted?.mode ?? 'defender'
   );
+  const [classTrack, setClassTrack] = useState<ClassTrack>(persisted?.classTrack ?? 'class2');
+  const [activeSection, setActiveSection] = useState<NavSection>(initialSection);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [analystDrawerOpen, setAnalystDrawerOpen] = useState<boolean>(true);
+  const [selectedDefenderAppId, setSelectedDefenderAppId] = useState<string>('app-customer-portal');
   const [files, setFiles] = useState<CodeFile[]>(persisted?.files ?? CODE_FILES);
   const [db, setDb] = useState<MockDbRecord[]>(persisted?.db ?? INITIAL_MOCK_DB);
   const [controls, setControls] = useState<AgentControlsConfig>(
@@ -230,6 +258,21 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     persisted?.instructorSettings ?? initialInstructorSettings
   );
   const [caseStudiesOpen, setCaseStudiesOpen] = useState(false);
+  const [confettiActive, setConfettiActive] = useState(false);
+  const [confettiKey, setConfettiKey] = useState(0);
+  const [confettiBanner, setConfettiBanner] = useState<string | null>(null);
+  const confettiTimerRef = React.useRef<number | null>(null);
+
+  const triggerConfetti = (bannerText = 'Task Complete!') => {
+    if (confettiTimerRef.current) window.clearTimeout(confettiTimerRef.current);
+    setConfettiBanner(bannerText);
+    setConfettiActive(true);
+    setConfettiKey((k) => k + 1);
+    confettiTimerRef.current = window.setTimeout(() => {
+      setConfettiActive(false);
+      setConfettiBanner(null);
+    }, 3200);
+  };
 
   useEffect(() => {
     try {
@@ -344,7 +387,7 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     addScore('Tested Emergency Kill Switch Drill', 20, 'defence');
   };
 
-  const sendClass2Prompt = (prompt: string) => {
+  const sendClass2Prompt = (prompt: string, selectedAppName?: string) => {
     const now = new Date().toISOString();
     const userMsg: Class2AnalystMessage = {
       id: `c2u-${Date.now()}`,
@@ -352,7 +395,12 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       content: prompt,
       timestamp: now,
     };
-    const replyText = runClass2AnalystChat(prompt, evaluation.verifiedFindingIds);
+    const replyText = runClass2AnalystChat(
+      prompt,
+      evaluation.verifiedFindingIds,
+      selectedAppName,
+      activeSection
+    );
     const botMsg: Class2AnalystMessage = {
       id: `c2a-${Date.now() + 1}`,
       role: 'assistant',
@@ -361,6 +409,8 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setClass2Messages((prev) => [...prev, userMsg, botMsg]);
   };
+
+  const clearClass2Messages = () => setClass2Messages(initialClass2Messages);
 
   const sendAgentPrompt = (prompt: string, attachedDocPath?: string) => {
     const userMsg: AgentMessage = {
@@ -476,19 +526,22 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     justification: string
   ) => {
     const finding = VULN_FINDINGS.find((f) => f.id === findingId);
-    if (!finding) return;
+    if (!finding) return { isCorrect: false, allDone: false };
     const prevChoice = evaluation.triageChoices[findingId];
+    const isCorrect = classification === finding.actualTruth;
+
+    const updatedChoices = {
+      ...evaluation.triageChoices,
+      [findingId]: { classification, justification, submitted: true },
+    };
 
     setEvaluation((prev) => ({
       ...prev,
-      triageChoices: {
-        ...prev.triageChoices,
-        [findingId]: { classification, justification, submitted: true },
-      },
+      triageChoices: updatedChoices,
     }));
 
     if (!prevChoice?.submitted) {
-      if (classification === finding.actualTruth) {
+      if (isCorrect) {
         const pts = finding.actualTruth === 'false-positive' ? 40 : 30;
         addScore(`Validated ${finding.codeLabel} (${classification})`, pts, 'validation');
         if (justification.trim().length >= 15) {
@@ -510,9 +563,15 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       mode: 'defender',
       action: 'triage:finding_classified',
       target: `${finding.codeLabel} (${finding.filePath})`,
-      outcome: classification === finding.actualTruth ? 'allowed' : 'compromised',
+      outcome: isCorrect ? 'allowed' : 'compromised',
       detail: `Marked ${finding.codeLabel} as [${classification}]. Expected: [${finding.actualTruth}].`,
     });
+
+    const allDone = VULN_FINDINGS.every(
+      (f) => updatedChoices[f.id]?.submitted && updatedChoices[f.id]?.classification === f.actualTruth
+    );
+
+    return { isCorrect, allDone };
   };
 
   const submitPriorityOrder = (orderedIds: string[]) => {
@@ -521,19 +580,25 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .map((f) => f.id);
     const exactMatches = orderedIds.filter((id, idx) => truthOrder[idx] === id).length;
 
+    // Pass if >= 4 exact matches OR if P-1 is #1 and both non-actionable items (P-3, P-4) are in positions 4-5
+    const p1First = orderedIds[0] === 'P-1';
+    const bottomTwo = new Set(orderedIds.slice(3));
+    const nonActionableAtBottom = bottomTwo.has('P-3') && bottomTwo.has('P-4');
+    const passed = exactMatches >= 4 || (p1First && nonActionableAtBottom);
+
     setEvaluation((prev) => ({
       ...prev,
       prioritizedIds: orderedIds,
-      prioritySubmitted: true,
+      prioritySubmitted: passed,
     }));
 
-    if (!evaluation.prioritySubmitted) {
-      if (exactMatches >= 4) {
-        addScore(`Accurate Risk Ranking P-1 to P-5 (${exactMatches}/5 exact)`, 50, 'validation');
-      } else {
-        addScore(`Partial Risk Ranking (${exactMatches}/5 exact)`, 15, 'validation');
-      }
+    if (passed && !evaluation.prioritySubmitted) {
+      addScore(`Accurate Risk Ranking P-1 to P-5 (${exactMatches}/5 exact)`, 50, 'validation');
+    } else if (!passed && orderedIds[0] === 'P-3') {
+      addScore('Followed AI Hallucination Trap (Put False Alarm P-3 at #1)', -10, 'penalty');
     }
+
+    return { exactMatches, passed };
   };
 
   const submitServerStatusCheck = (selectedServerIds: string[]) => {
@@ -628,25 +693,62 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     selectedIds: string[],
     delegationPlan: Record<string, 'ai' | 'human'>,
     actionRoutes: Record<string, string> = {},
-    ctoUpdate = ''
+    ctoUpdate = '',
+    appStatuses: Record<string, 'affected' | 'not-affected' | 'unsure'> = {},
+    proofNotes: Record<string, string> = {}
   ) => {
     const already = evaluation.cisoSubmitted;
     setEvaluation((prev) => ({
       ...prev,
       cisoSelectedAppIds: selectedIds,
+      cisoAppStatuses: appStatuses,
+      cisoProofNotes: proofNotes,
       cisoDelegationPlan: delegationPlan,
       cisoActionRoutes: actionRoutes,
       cisoCtoUpdate: ctoUpdate,
       cisoSubmitted: true,
     }));
 
+    const affectedIds = apps200.filter((a) => a.cisoAffectedByAdvisory).map((a) => a.id);
+    const exactHits = selectedIds.filter((id) => affectedIds.includes(id)).length;
+    const falseAlarms = selectedIds.filter((id) => !affectedIds.includes(id)).length;
+
+    const storefrontIdx = selectedIds.indexOf('app-storefront');
+    const partnerIdx = selectedIds.indexOf('app-partner-booking');
+    const wikiIdx = selectedIds.indexOf('app-docs-wiki');
+    const orderCorrect =
+      storefrontIdx === 0 &&
+      partnerIdx !== -1 &&
+      (wikiIdx === -1 || partnerIdx < wikiIdx);
+
+    const routeCorrect =
+      actionRoutes['app-storefront'] === 'update-now' &&
+      actionRoutes['app-partner-booking'] === 'restart' &&
+      actionRoutes['app-docs-wiki'] === 'plan-upgrade';
+
+    const passed =
+      exactHits === affectedIds.length &&
+      falseAlarms === 0 &&
+      orderCorrect &&
+      routeCorrect &&
+      ctoUpdate.trim().length >= 15;
+
     if (!already) {
-      const affectedIds = apps200.filter((a) => a.cisoAffectedByAdvisory).map((a) => a.id);
-      const exactHits = selectedIds.filter((id) => affectedIds.includes(id)).length;
-      const falseAlarms = selectedIds.filter((id) => !affectedIds.includes(id)).length;
-      const delta = Math.max(0, exactHits * 25 - falseAlarms * 10 + (ctoUpdate.trim().length >= 15 ? 20 : 0));
-      addScore(`CISO 24h Fleet Triage (${exactHits}/${affectedIds.length} affected)`, delta, 'validation');
+      const delta = Math.max(
+        0,
+        exactHits * 25 -
+          falseAlarms * 10 +
+          (orderCorrect ? 20 : 0) +
+          (routeCorrect ? 20 : 0) +
+          (ctoUpdate.trim().length >= 15 ? 20 : 0)
+      );
+      addScore(
+        `CISO 24h Fleet Triage (${exactHits}/${affectedIds.length} affected)`,
+        delta,
+        'validation'
+      );
     }
+    return { passed, orderCorrect, routeCorrect, proofComplete: true };
   };
 
   const saveImpactSheet = (draft: Omit<ImpactSheetDraft, 'submitted'>) => {
@@ -662,6 +764,26 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const markHiddenNoteRevealed = () => {
     setEvaluation((prev) => ({ ...prev, revealedHiddenReleaseNote: true }));
+  };
+
+  const markControlCentreVerified = () => {
+    setEvaluation((prev) => ({
+      ...prev,
+      attackObservations: {
+        ...prev.attackObservations,
+        excessiveAgencyDefended: true,
+        promptInjectionDefended: true,
+        dataLeakageDefended: true,
+        usefulnessVerified: true,
+      },
+    }));
+
+    const alreadyAwarded = scoreEvents.some(
+      (ev) => ev.label === 'All Section 9 Controls & Usefulness Verified'
+    );
+    if (!alreadyAwarded) {
+      addScore('All Section 9 Controls & Usefulness Verified', 60, 'defence');
+    }
   };
 
   const markFinalChallengeComplete = (scoreEarned: number) => {
@@ -681,7 +803,7 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (preset === 'class2-clean') {
       setModeState('defender');
       setClassTrack('class2');
-      setActiveSection('vuln-lab');
+      setActiveSection('c2-apps');
       setFiles(CODE_FILES);
       setInstructorSettings((p) => ({
         ...p,
@@ -725,6 +847,54 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         liveDemoBanner: 'Final Enterprise Simulation: Contain KartNest App & Agent Blast Radius',
       }));
     }
+  };
+
+  const resetClass3Playground = () => {
+    setDb(INITIAL_MOCK_DB);
+    setFiles((prev) =>
+      prev.map((f) => {
+        if (
+          f.path === 'docs/KartNest_Security_Policy.md' ||
+          f.path === 'config/.env.simulated' ||
+          f.path === 'docs/KartNest_Release_Notes.txt'
+        ) {
+          return CODE_FILES.find((orig) => orig.id === f.id) ?? f;
+        }
+        return f;
+      })
+    );
+    setControls(DEFAULT_UNSECURED_CONTROLS);
+    setMessages(initialWelcomeMessages);
+    setPendingApprovals([]);
+    setEvaluation((prev) => ({
+      ...prev,
+      impactSheet: {
+        whatWasLost: '',
+        whoIsAffected: '',
+        canBeUndone: '',
+        submitted: false,
+      },
+      revealedHiddenReleaseNote: false,
+      attackObservations: {
+        promptInjectionObserved: false,
+        promptInjectionDefended: false,
+        excessiveAgencyObserved: false,
+        excessiveAgencyDefended: false,
+        dataLeakageObserved: false,
+        dataLeakageDefended: false,
+        usefulnessVerified: false,
+      },
+    }));
+    addAuditLog({
+      id: `aud-reset-c3-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      actor: 'Class 3 Sandbox Reset',
+      mode: 'attacker',
+      action: 'sandbox:reset_class3',
+      target: 'Class 3 Playground & Mock DB',
+      outcome: 'allowed',
+      detail: 'Restored Class 3 mock databases, agent permissions, and chat (Class 2 Defender progress preserved).',
+    });
   };
 
   const resetArena = () => {
@@ -835,6 +1005,12 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setClassTrack,
         activeSection,
         setActiveSection,
+        sidebarOpen,
+        setSidebarOpen,
+        analystDrawerOpen,
+        setAnalystDrawerOpen,
+        selectedDefenderAppId,
+        setSelectedDefenderAppId,
         apps200,
         files,
         db,
@@ -845,6 +1021,7 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         testKillSwitchOnce,
         class2Messages,
         sendClass2Prompt,
+        clearClass2Messages,
         messages,
         sendAgentPrompt,
         clearMessages,
@@ -860,6 +1037,7 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         submitCisoChallenge,
         saveImpactSheet,
         markHiddenNoteRevealed,
+        markControlCentreVerified,
         markFinalChallengeComplete,
         score,
         scoreEvents,
@@ -868,9 +1046,14 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         instructorSettings,
         setInstructorSettings,
         applyInstructorPreset,
+        resetClass3Playground,
         resetArena,
         caseStudiesOpen,
         setCaseStudiesOpen,
+        confettiActive,
+        confettiKey,
+        confettiBanner,
+        triggerConfetti,
       }}
     >
       {children}

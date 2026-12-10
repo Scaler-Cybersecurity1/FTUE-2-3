@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollText, Filter } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
+import { TaskFooter } from '../components/TaskFooter';
 
 export const AuditLogsView: React.FC = () => {
   const { auditLogs, controls } = useArena();
@@ -121,6 +122,13 @@ export const AuditLogsView: React.FC = () => {
           </table>
         </div>
       </div>
+
+      <TaskFooter
+        prevSection="enterprise"
+        prevLabel="4. KartNest Environment"
+        nextSection="final-challenge"
+        nextLabel="Finish Class 3 · Go to Enterprise Solution"
+      />
     </div>
   );
 };

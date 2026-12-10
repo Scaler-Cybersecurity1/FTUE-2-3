@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Server, FileText, Database, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
 import { CodeViewer } from '../components/CodeViewer';
+import { TaskFooter } from '../components/TaskFooter';
 
 export const EnterpriseView: React.FC = () => {
   const { apps200, files, db } = useArena();
@@ -210,6 +211,13 @@ export const EnterpriseView: React.FC = () => {
           )}
         </div>
       )}
+
+      <TaskFooter
+        prevSection="control-centre"
+        prevLabel="3. Security Control Centre"
+        nextSection="audit-logs"
+        nextLabel="5. Audit & Telemetry"
+      />
     </div>
   );
 };

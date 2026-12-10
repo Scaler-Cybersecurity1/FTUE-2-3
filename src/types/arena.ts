@@ -5,7 +5,11 @@ export type ClassTrack = 'class2' | 'class3' | 'final';
 export type NavSection =
   | 'overview'
   | 'enterprise'
-  | 'vuln-lab'
+  | 'c2-apps'
+  | 'c2-findings'
+  | 'c2-priority'
+  | 'c2-fix'
+  | 'c2-servers'
   | 'ciso-challenge'
   | 'agent-playground'
   | 'attack-lab'
@@ -131,6 +135,7 @@ export interface AgentControlsConfig {
   agentIdentityName: string;
   allowedTools: Record<AgentToolName, boolean>;
   toolRules: Record<AgentToolName, ToolPermissionRule>;
+  liveToolRules?: Record<AgentToolName, ToolPermissionRule>;
   dbScope: 'all' | 'test-only';
   requireApprovalForDestructive: boolean;
   environmentSeparation: boolean;
@@ -215,6 +220,8 @@ export interface LearnerEvaluation {
   selectedRemediationIds: Record<string, string>;
   verifiedFindingIds: string[];
   cisoSelectedAppIds: string[];
+  cisoAppStatuses: Record<string, 'affected' | 'not-affected' | 'unsure'>;
+  cisoProofNotes: Record<string, string>;
   cisoActionRoutes: Record<string, string>;
   cisoCtoUpdate: string;
   cisoDelegationPlan: Record<string, 'ai' | 'human'>;

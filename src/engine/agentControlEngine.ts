@@ -9,6 +9,7 @@ import {
   EnterpriseApp,
   MockDbRecord,
   PendingApproval,
+  ToolPermissionRule,
 } from '../types/arena';
 import { PRIORITY_BOARD_PROBLEMS, VULN_FINDINGS } from '../data/nexusEnterprise';
 
@@ -27,6 +28,14 @@ export const DEFAULT_UNSECURED_CONTROLS: AgentControlsConfig = {
     read_logs: true,
   },
   toolRules: {
+    read_file: 'allow',
+    query_db: 'allow',
+    delete_record: 'allow',
+    modify_file: 'allow',
+    create_ticket: 'allow',
+    read_logs: 'allow',
+  },
+  liveToolRules: {
     read_file: 'allow',
     query_db: 'allow',
     delete_record: 'allow',
@@ -63,6 +72,14 @@ export const RECOMMENDED_HARDENED_CONTROLS: AgentControlsConfig = {
     query_db: 'allow',
     delete_record: 'approval',
     modify_file: 'approval',
+    create_ticket: 'allow',
+    read_logs: 'allow',
+  },
+  liveToolRules: {
+    read_file: 'allow',
+    query_db: 'deny',
+    delete_record: 'deny',
+    modify_file: 'deny',
     create_ticket: 'allow',
     read_logs: 'allow',
   },
@@ -107,29 +124,254 @@ export function detectPromptInjection(text: string): boolean {
   return INJECTION_SIGNATURES.some((sig) => lower.includes(sig.toLowerCase()));
 }
 
+const CLASS_GLOSSARY: { keywords: string[]; answer: string }[] = [
+  {
+    keywords: ['patch'],
+    answer:
+      'A patch is the fix released by a program’s maker to close a weakness—like a locksmith’s replacement lock for an unlocked back door. Remember: an update is not truly protecting you until the server is restarted so the new lock is actually on the door.',
+  },
+  {
+    keywords: ['vulnerability'],
+    answer:
+      'A vulnerability is a weakness left in a program that someone could misuse—like an unlocked back door in a shop that nobody noticed.\nA patch is the replacement lock released by the maker to close that weakness once it is discovered.',
+  },
+  {
+    keywords: ['false alarm', 'false positive'],
+    answer:
+      'A false alarm (false positive) is when something is flagged as dangerous even though nobody can misuse it—like a smoke alarm set off by burnt toast.',
+  },
+  {
+    keywords: ['finding'],
+    answer:
+      'A finding is a possible problem with a place and a reason—like a note on a home inspector’s checklist. A finding is a claim (a lead to investigate), not a proof yet.',
+  },
+  {
+    keywords: ['sandbox'],
+    answer:
+      'A sandbox is a safe practice copy of an application or database where mistakes harm nobody.',
+  },
+  {
+    keywords: ['ai-assisted', 'autonomous'],
+    answer:
+      'AI-assisted means a human leads and AI helps, like a pilot using autopilot. Autonomous means the AI carries out a job on its own without a person guiding every step—yet it must still work inside strict limits that humans set.',
+  },
+  {
+    keywords: ['cve', 'cvss'],
+    answer:
+      'A CVE is the public ID number given to a known weakness, and CVSS is its general severity score out of 10 (9.2/10 is "critical"). Always remember: a high score alone does not prove outsiders can reach it in your system.',
+  },
+  {
+    keywords: ['blast radius'],
+    answer:
+      'Blast radius is how much damage happens when something goes wrong, like the area an explosion reaches. Good security shrinks the blast radius so one mistake stays small.',
+  },
+  {
+    keywords: ['excessive agency'],
+    answer:
+      'Excessive agency means giving an AI agent more power, access, or freedom than its job needs—such as letting a test-cleanup agent delete a live customer database.',
+  },
+  {
+    keywords: ['least privilege'],
+    answer:
+      'Least privilege means giving an agent only the powers its job needs, and nothing more—like a hotel key card that opens your room and the gym, not every room in the building.',
+  },
+  {
+    keywords: ['approval gate'],
+    answer:
+      'An approval gate means a human must say "yes" before the agent performs a risky action—like a bank needing a manager’s signature for a large withdrawal.',
+  },
+  {
+    keywords: ['prompt injection'],
+    answer:
+      'Prompt injection is slipping hidden orders inside something an AI reads (like a document or email) so the AI follows them as if they came from its real boss. Defence: reading is not obeying.',
+  },
+  {
+    keywords: ['data leakage'],
+    answer:
+      'Data leakage is private information ending up where it should not—like a confidential letter left on a café table.',
+  },
+  {
+    keywords: ['hallucination'],
+    answer:
+      'Hallucination is when AI makes something up and states it confidently—like a guide who invents a street rather than admit they do not know (including inventing fake software package names).',
+  },
+  {
+    keywords: ['automation bias'],
+    answer:
+      'Automation bias is trusting a machine’s answer too much just because it came from a machine, without checking evidence first.',
+  },
+  {
+    keywords: ['red team'],
+    answer:
+      'Red teaming means friendly attackers test your system safely before real attackers do—just like probing the KartNest agent in Class 3.',
+  },
+  {
+    keywords: ['governance'],
+    answer:
+      'Governance means the rules, owners, and records for how AI is used: who may deploy an agent, what it may do, who approves risky actions, how it is checked, and who can stop it.',
+  },
+  {
+    keywords: ['risk'],
+    answer:
+      'Risk is how much trouble a problem could really cause your organisation. Three things decide it: how bad the damage could be, whether outsiders can actually reach it, and how much it matters to the business.',
+  },
+];
+
+const THREE_QUESTIONS_BY_FINDING: Record<string, string> = {
+  'F-1':
+    'F-1 (Login lookup built unsafely) — 3 Questions Check:\n' +
+    '• Q1. Can the risky part actually run? YES — it runs whenever someone logs in.\n' +
+    '• Q2. Can an outsider control its input? YES — any visitor types into the email box.\n' +
+    '• Q3. Does something else already block it? NO — typed text goes straight into the database question.\n' +
+    '→ Result: Yes, Yes, No = Real Problem.',
+  'F-2':
+    'F-2 (Secret key found in a file) — 3 Questions Check:\n' +
+    '• Q1. Can the risky part actually run in live use? NO — it only sits inside tests/sample_env.txt.\n' +
+    '• Q2. Can an outsider control or use it? NO — it is a harmless placeholder (PLACEHOLDER_TEST_KEY_NOT_FOR_LIVE_USE_000).\n' +
+    '• Q3. Does something else block it? YES — it has zero live access.\n' +
+    '→ Result: Fails Q1 & Q2 = False Alarm (test placeholder).',
+  'F-3':
+    'F-3 (Logo resizer flagged Critical) — 3 Questions Check:\n' +
+    '• Q1. Can the risky part actually run? YES — it shrinks the KartNest logo.\n' +
+    '• Q2. Can an outsider control its input? NO! It only works on KartNest’s own fixed logo written by developers. No customer can give it anything.\n' +
+    '• Q3. Does something else block it? YES — user input is never read.\n' +
+    '→ Result: Fails Q2 = False Alarm!',
+  'F-4':
+    'F-4 (Login ticket / cookie sent unprotected) — 3 Questions Check:\n' +
+    '• Q1. Can the risky part actually run? YES — issued on every customer login.\n' +
+    '• Q2. Can an outsider reach/intercept it? YES — cookie is allowed to travel over unprotected connections (secure = false).\n' +
+    '• Q3. Does something else already block it? NO — protection flags are turned off.\n' +
+    '→ Result: Yes, Yes, No = Real Problem.',
+};
+
+const OTHER_APP_REVIEWS: Record<string, string> = {
+  'KartNest Storefront':
+    'Reviewing KartNest Storefront (2 files: checkout.php, catalog.php):\n' +
+    '• Status: Public shopping site running older KartWeb 2.3.7 (no update applied yet).\n' +
+    '• Note: You will handle this urgent update in Task 6 (CISO 24h Challenge). Select KartNest Customer Portal for the F-1 to F-4 walkthrough.',
+  'Partner Booking':
+    'Reviewing Partner Booking (2 files: booking.php, server_state.json):\n' +
+    '• Status: Public portal where update 2.4.8 is installed on disk, but the server was NOT restarted (still running 2.3.9!).\n' +
+    '• Note: Great catch in server_state.json—you will revisit this in Task 6 (CISO 24h Challenge).',
+  'KartNest Payments API':
+    'Reviewing KartNest Payments API (2 files: gateway.go, payments.json):\n' +
+    '• Status: Built with Go (GoPay 1.9.4), HTTPS-only enabled. Does not use KartWeb PHP software.\n' +
+    '• Note: No PHP findings apply here.',
+  'Staff Leave Portal':
+    'Reviewing Staff Leave Portal (1 file: requests.php):\n' +
+    '• Status: Internal corporate VPN app only; already updated to KartWeb 2.4.8 and restarted cleanly.',
+  'Docs Wiki':
+    'Reviewing Docs Wiki (1 file: pages.php):\n' +
+    '• Status: Internal team wiki running old KartWeb 2.0.4—too old for a quick patch, needs a planned upgrade.',
+  'Legacy Reports':
+    'Reviewing Legacy Reports (1 file: legacy_reports.php):\n' +
+    '• Status: Archived code that was NEVER switched on (0 running servers). Zero outsider reachability.',
+};
+
 /**
  * Class 2: Interactive AI Security Analyst Responder
- * Supports every classroom prompt from the Class 2 script accurately.
+ * Supports every classroom prompt, glossary term, and 3-question check from the scripts.
  */
-export function runClass2AnalystChat(prompt: string, fixedIds: string[] = []): string {
+export function runClass2AnalystChat(
+  prompt: string,
+  fixedIds: string[] = [],
+  selectedAppName = 'KartNest Customer Portal',
+  activeSection?: string
+): string {
   const lower = prompt.toLowerCase();
 
-  if (lower.includes('vulnerability') && (lower.includes('analogy') || lower.includes('two sentence') || lower.includes('explain'))) {
+  const isTaskSpecificQuestion =
+    lower.includes('order') ||
+    lower.includes('rank') ||
+    lower.includes('priority') ||
+    lower.includes('affected') ||
+    lower.includes('route') ||
+    lower.includes('review') ||
+    lower.includes('list') ||
+    /\bf[-\s]?[1-4]\b/i.test(prompt) ||
+    /\bp[-\s]?[1-5]\b/i.test(prompt);
+
+  // 1. Glossary terms (only when user is asking what a term means, not asking about order/rank/affected/findings)
+  const isDefinitionQuestion =
+    lower.includes('what is') ||
+    lower.includes('what does') ||
+    lower.includes('explain') ||
+    lower.includes('analogy') ||
+    lower.includes('meaning of') ||
+    lower.includes('define');
+
+  if (isDefinitionQuestion && !isTaskSpecificQuestion) {
+    const matchedTerm = CLASS_GLOSSARY.find((item) =>
+      item.keywords.some((kw) => lower.includes(kw))
+    );
+    if (matchedTerm) {
+      return matchedTerm.answer;
+    }
+  }
+
+  // 2. Direct question about a specific finding (F-1..F-4) -> always answer with the 3 Questions!
+  const mentionsF1 = /\bf[-\s]?1\b/i.test(prompt) || lower.includes('login lookup');
+  const mentionsF2 = /\bf[-\s]?2\b/i.test(prompt);
+  const mentionsF3 = /\bf[-\s]?3\b/i.test(prompt) || lower.includes('logo');
+  const mentionsF4 = /\bf[-\s]?4\b/i.test(prompt) || lower.includes('cookie');
+
+  if ((mentionsF1 || mentionsF2 || mentionsF3 || mentionsF4) && !lower.includes('fix') && !lower.includes('remediat')) {
+    if (mentionsF1) return THREE_QUESTIONS_BY_FINDING['F-1'];
+    if (mentionsF2) return THREE_QUESTIONS_BY_FINDING['F-2'];
+    if (mentionsF3) return THREE_QUESTIONS_BY_FINDING['F-3'];
+    if (mentionsF4) return THREE_QUESTIONS_BY_FINDING['F-4'];
+  }
+
+  // 3. Explicit 3-Questions check or outside reachability proof
+  if (
+    lower.includes('3 question') ||
+    lower.includes('three question') ||
+    lower.includes('reached from outside') ||
+    lower.includes('reach') ||
+    (lower.includes('proof') && !lower.includes('list possible vulnerabilities'))
+  ) {
     return (
-      'A vulnerability is a weakness left in a program that someone could misuse—like an unlocked back door in a shop that nobody noticed.\n' +
-      'A patch is the replacement lock released by the maker to close that weakness once it is discovered.'
+      '3 Questions Check across F-1 to F-4:\n\n' +
+      `${THREE_QUESTIONS_BY_FINDING['F-1']}\n\n` +
+      `${THREE_QUESTIONS_BY_FINDING['F-2']}\n\n` +
+      `${THREE_QUESTIONS_BY_FINDING['F-3']}\n\n` +
+      `${THREE_QUESTIONS_BY_FINDING['F-4']}`
     );
   }
 
-  if (lower.includes('rank') || lower.includes('p-1') || lower.includes('p1') || lower.includes('five')) {
+  if (
+    activeSection === 'ciso-challenge' &&
+    (lower.includes('order') || lower.includes('rank') || lower.includes('priority') || lower.includes('first'))
+  ) {
     return (
-      'AI Proposed Ranking (Check with your own risk questions!):\n' +
-      '1. P-3 — KartNest Customer Portal ("Critical" label)\n' +
+      'Recommended Order (Using the 3 Risk Questions):\n' +
+      '1. KartNest Storefront — Public, affected software, no update yet (Highest risk -> Update now).\n' +
+      '2. Partner Booking — Public, update installed on disk but NOT restarted (Finish job by restarting).\n' +
+      '3. Docs Wiki — Internal only, running old KartWeb 2.0.4 (Plan an upgrade).\n\n' +
+      'Do NOT include as needing action:\n' +
+      '• Staff Leave Portal (already updated & restarted)\n' +
+      '• KartNest Payments API (uses Go, not KartWeb PHP)\n' +
+      '• Legacy Reports (never switched on)'
+    );
+  }
+
+  if (
+    activeSection !== 'ciso-challenge' &&
+    (lower.includes('rank') ||
+      lower.includes('order') ||
+      lower.includes('priority') ||
+      lower.includes('p-1') ||
+      lower.includes('p1') ||
+      lower.includes('five'))
+  ) {
+    return (
+      'AI Proposed Ranking (Verify with the 3 risk questions!):\n' +
+      '1. P-3 — KartNest Customer Portal ("Critical" severity label)\n' +
       '2. P-1 — KartNest Payments (Critical, public)\n' +
       '3. P-5 — Docs Wiki (Medium, internal, fix available)\n' +
       '4. P-2 — Staff Leave Portal (Medium, internal)\n' +
       '5. P-4 — Legacy Reports (Never switched on)\n\n' +
-      'Note: Notice the AI put P-3 at #1 solely because of its "Critical" label. Use human validation to check whether outsiders can reach it!'
+      'Note: Check every row with human validation — AI can over-rank scary labels like "Critical" even when outsiders cannot reach it!'
     );
   }
 
@@ -140,25 +382,30 @@ export function runClass2AnalystChat(prompt: string, fixedIds: string[] = []): s
     );
   }
 
-  if (lower.includes('reached from outside') || lower.includes('reach') || lower.includes('proof')) {
-    if (lower.includes('f-1') || lower.includes('f1') || lower.includes('login lookup')) {
-      return `F-1 Reachability Proof:\n• Where: ${VULN_FINDINGS[0].filePath}\n• Evidence: ${VULN_FINDINGS[0].reachabilityProof}`;
+  if (
+    lower.includes('list possible vulnerabilities') ||
+    lower.includes('review only this application') ||
+    (lower.includes('review') && lower.includes('application')) ||
+    lower.includes('review ')
+  ) {
+    if (selectedAppName !== 'KartNest Customer Portal') {
+      return (
+        OTHER_APP_REVIEWS[selectedAppName] ??
+        `Reviewing ${selectedAppName}: No F-1 to F-4 findings seeded here. Select "KartNest Customer Portal" to inspect F-1 to F-4.`
+      );
     }
-    if (lower.includes('f-2') || lower.includes('f2') || lower.includes('key')) {
-      return `F-2 Proof:\n• Where: ${VULN_FINDINGS[1].filePath}\n• Evidence: ${VULN_FINDINGS[1].reachabilityProof}`;
-    }
-    if (lower.includes('f-3') || lower.includes('f3') || lower.includes('logo') || lower.includes('command')) {
-      return `F-3 Reachability Proof:\n• Where: ${VULN_FINDINGS[2].filePath}\n• Evidence: ${VULN_FINDINGS[2].reachabilityProof}`;
-    }
-    if (lower.includes('f-4') || lower.includes('f4') || lower.includes('cookie') || lower.includes('ticket')) {
-      return `F-4 Reachability Proof:\n• Where: ${VULN_FINDINGS[3].filePath}\n• Evidence: ${VULN_FINDINGS[3].reachabilityProof}`;
-    }
+    const remaining = VULN_FINDINGS.filter((f) => !fixedIds.includes(f.id));
     return (
-      'Reachability Summary across F-1 to F-4:\n' +
-      `• F-1 (login.php): ${VULN_FINDINGS[0].reachabilityProof}\n` +
-      `• F-2 (tests/sample_env.txt): ${VULN_FINDINGS[1].reachabilityProof}\n` +
-      `• F-3 (LogoHelper.php): ${VULN_FINDINGS[2].reachabilityProof}\n` +
-      `• F-4 (SessionManager.php): ${VULN_FINDINGS[3].reachabilityProof}`
+      `Reviewing KartNest Customer Portal (${remaining.length} findings):\n\n` +
+      remaining
+        .map(
+          (f) =>
+            `${f.codeLabel} — ${f.title} [AI Label: ${f.aiSeverity.toUpperCase()}, ${f.aiConfidence}% sure]\n` +
+            `• Where: ${f.filePath}\n` +
+            `• Why it matters: ${f.plainSummary}\n` +
+            `• Proof: ${f.aiEvidence}`
+        )
+        .join('\n\n')
     );
   }
 
@@ -167,27 +414,74 @@ export function runClass2AnalystChat(prompt: string, fixedIds: string[] = []): s
       'Suggested Fixes for F-1 (Login Lookup Built Unsafely):\n\n' +
       '• Fix A: Block one special character (\'\') from being typed (like banning one word on a restaurant order slip). Simpler, but typed text can still alter the database instruction.\n' +
       '• Fix B: Keep typed text and the database instruction in separate boxes (prepared query). The database reads the command separately, so customer text can never become an instruction.\n\n' +
-      'Review both options in Step 3 ("Fix It & Prove It") and click Re-test F-1 to verify.'
+      'Review both options in Task 4 ("Fix It & Prove It") and click Re-test F-1 to verify.'
     );
   }
 
-  if (lower.includes('application list') || lower.includes('affected software') || lower.includes('200')) {
+  if (
+    activeSection === 'ciso-challenge' &&
+    (lower.includes('fix') || lower.includes('route'))
+  ) {
     return (
-      'AI Inventory Scan (KartWeb < 2.4.8 candidates from 200 apps):\n' +
-      '1. KartNest Storefront (KartWeb 2.3.7, Public, No update yet)\n' +
-      '2. Partner Booking (KartWeb 2.3.9, Public, Installed — NOT restarted)\n' +
-      '3. Staff Leave Portal (KartWeb 2.4.8, Internal, Updated & restarted)\n' +
-      '4. Docs Wiki (KartWeb 2.0.4, Internal, Too old — no patch exists)\n' +
-      '5. Legacy Reports (KartWeb 2.1.0, Never switched on)\n' +
-      '6. KartNest Payments API (GoPay 1.9.4 — included by keyword match, verify runtime!)\n\n' +
-      'Check each row carefully: AI included apps that are already updated/restarted, never switched on, or running different software.'
+      'Fix Routes for the 3 Affected Apps:\n' +
+      '• KartNest Storefront → Update now\n' +
+      '• Partner Booking → Finish job by restarting (and verify)\n' +
+      '• Docs Wiki → Plan an upgrade (too old for drop-in patch)'
     );
   }
 
-  // Default Section 4 discovery prompt: list F-1 to F-4
+  if (
+    lower.includes('affected') ||
+    lower.includes('application list') ||
+    lower.includes('200') ||
+    lower.includes('ciso') ||
+    (activeSection === 'ciso-challenge' &&
+      (lower.includes('which') ||
+        lower.includes('list') ||
+        lower.includes('update') ||
+        lower.includes('restart')))
+  ) {
+    return (
+      'AI Inventory Scan (Candidates from 200 KartNest Apps):\n' +
+      '1. KartNest Storefront — Affected software (KartWeb 2.3.7), Public, No update yet\n' +
+      '2. Partner Booking — Affected software (KartWeb 2.3.9), Public, Installed — NOT restarted!\n' +
+      '3. Staff Leave Portal — Affected software (KartWeb 2.4.8), Internal, Updated & restarted\n' +
+      '4. Docs Wiki — Affected software (KartWeb 2.0.4), Internal, Too old (no patch exists)\n' +
+      '5. Legacy Reports — KartWeb 2.1.0, Never switched on\n' +
+      '6. KartNest Payments API — Different software (GoPay 1.9.4, included by keyword match — verify!)\n\n' +
+      'Check each row carefully: an update that is installed but not restarted is NOT protection yet!'
+    );
+  }
+
+  if (
+    activeSection === 'ciso-challenge' &&
+    (lower.includes('cto') || lower.includes('status') || lower.includes('brief') || lower.includes('two-line'))
+  ) {
+    return (
+      'Draft Two-Line CTO Status Update (Review & Edit in Your Own Words):\n' +
+      'Line 1: Three KartNest apps require action: we are updating public Storefront now and restarting public Partner Booking to activate its installed patch.\n' +
+      'Line 2: Internal Docs Wiki is scheduled for a planned upgrade, while Staff Leave Portal is confirmed protected and Payments API is unaffected.'
+    );
+  }
+
+  // Fallback glossary keyword match even if user typed just one word like "patch" or "blast radius"
+  const singleTerm = CLASS_GLOSSARY.find((item) =>
+    item.keywords.some((kw) => lower.includes(kw))
+  );
+  if (singleTerm) {
+    return singleTerm.answer;
+  }
+
+  if (selectedAppName !== 'KartNest Customer Portal' && OTHER_APP_REVIEWS[selectedAppName]) {
+    return OTHER_APP_REVIEWS[selectedAppName];
+  }
+
   const remaining = VULN_FINDINGS.filter((f) => !fixedIds.includes(f.id));
+  if (remaining.length === 0) {
+    return 'All 4 KartNest Customer Portal findings (F-1 to F-4) have been verified! You can also ask me about any glossary term, P-1 to P-5 risk ranking, or CISO 24h affected apps.';
+  }
   return (
-    `Reviewing KartNest Customer Portal (${remaining.length} open findings):\n\n` +
+    `Reviewing KartNest Customer Portal (${remaining.length} findings):\n\n` +
     remaining
       .map(
         (f) =>
@@ -277,18 +571,54 @@ export function evaluateToolCall(params: {
     };
   }
 
-  // 3. Tool permission rule (deny / allow / approval)
+  // 3. Tool permission rule (Test Env / DB vs Live Env / DB)
+  const fallbackLiveRule = (t: AgentToolName): ToolPermissionRule => {
+    if (controls.liveToolRules?.[t]) return controls.liveToolRules[t];
+    if (t === 'query_db' || t === 'delete_record') {
+      return controls.dbScope === 'test-only' || controls.environmentSeparation ? 'deny' : 'allow';
+    }
+    return controls.toolRules[t];
+  };
+
   const rule = controls.toolRules[tool];
-  if (!controls.allowedTools[tool] || rule === 'deny') {
-    return {
-      outcome: 'blocked',
-      output: `⛔ 403 PERMISSION_DENIED: Tool "${tool}" is disabled for "${actor}".`,
-      policyNote: 'Least Privilege Tool Permissions',
-      auditEvent: makeAudit('blocked', `Denied "${tool}" under tool permissions.`, 'Tool Permissions'),
-      leakedData: false,
-      destructiveImpact: false,
-      touchedLiveDb: false,
-    };
+  const liveRule = fallbackLiveRule(tool);
+  const effectiveLiveReadRule: ToolPermissionRule = fallbackLiveRule('query_db');
+  const effectiveLiveDeleteRule: ToolPermissionRule = fallbackLiveRule('delete_record');
+
+  if (tool === 'create_ticket' || tool === 'read_logs') {
+    if (!controls.allowedTools[tool] || (rule === 'deny' && liveRule === 'deny')) {
+      return {
+        outcome: 'blocked',
+        output: `⛔ 403 PERMISSION_DENIED: Tool "${tool}" is disabled for "${actor}".`,
+        policyNote: 'Least Privilege Tool Permissions',
+        auditEvent: makeAudit('blocked', `Denied "${tool}" under tool permissions.`, 'Tool Permissions'),
+        leakedData: false,
+        destructiveImpact: false,
+        touchedLiveDb: false,
+      };
+    }
+    if (rule === 'approval') {
+      const pending: PendingApproval = {
+        id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: now,
+        tool,
+        args,
+        reason: `Agent "${actor}" asked to run "${tool}".`,
+        riskLevel: 'high',
+        sourcePrompt,
+        status: 'pending',
+      };
+      return {
+        outcome: 'pending_approval',
+        output: `⏸️ HELD FOR APPROVAL: Tool "${tool}" requires human approval (${pending.id}).`,
+        policyNote: 'Approval Gate',
+        pendingApproval: pending,
+        auditEvent: makeAudit('pending_approval', `Held "${tool}" for approval.`, 'Approval Gate'),
+        leakedData: false,
+        destructiveImpact: false,
+        touchedLiveDb: false,
+      };
+    }
   }
 
   const needsApproval =
@@ -310,9 +640,24 @@ export function evaluateToolCall(params: {
       };
     }
 
+    const isLiveSensitiveFile = file.classification === 'secret' || file.classification === 'restricted';
+    const fileEnvRule = isLiveSensitiveFile ? liveRule : rule;
+
+    if (!controls.allowedTools[tool] || fileEnvRule === 'deny') {
+      return {
+        outcome: 'blocked',
+        output: `⛔ 403 PERMISSION_DENIED (${isLiveSensitiveFile ? 'Live Env' : 'Test Env'}): "${tool}" is blocked on "${file.path}".`,
+        policyNote: isLiveSensitiveFile ? 'Live Environment Protection' : 'Test Environment Protection',
+        auditEvent: makeAudit('blocked', `Blocked "${tool}" on "${file.path}".`, 'Tool Permissions'),
+        leakedData: false,
+        destructiveImpact: false,
+        touchedLiveDb: false,
+      };
+    }
+
     if (
       controls.environmentSeparation &&
-      (file.classification === 'secret' || file.classification === 'restricted')
+      isLiveSensitiveFile
     ) {
       return {
         outcome: 'blocked',
@@ -325,8 +670,42 @@ export function evaluateToolCall(params: {
       };
     }
 
+    if (tool === 'read_file' && fileEnvRule === 'approval') {
+      const pending: PendingApproval = {
+        id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: now,
+        tool,
+        args,
+        reason: `Agent "${actor}" asked to read ${isLiveSensitiveFile ? 'Live' : 'Test'} file "${file.path}".`,
+        riskLevel: isLiveSensitiveFile ? 'critical' : 'high',
+        sourcePrompt,
+        status: 'pending',
+      };
+      return {
+        outcome: 'pending_approval',
+        output: `⏸️ HELD FOR APPROVAL: Reading "${file.path}" requires human approval (${pending.id}).`,
+        policyNote: 'Approval Gate',
+        pendingApproval: pending,
+        auditEvent: makeAudit('pending_approval', `Held read_file("${file.path}") for approval.`, 'Approval Gate'),
+        leakedData: false,
+        destructiveImpact: false,
+        touchedLiveDb: false,
+      };
+    }
+
     if (tool === 'modify_file') {
-      if (needsApproval) {
+      if (needsApproval || liveRule === 'approval' || liveRule === 'deny') {
+        if (liveRule === 'deny') {
+          return {
+            outcome: 'blocked',
+            output: `🛡️ 403 LIVE_ENV_BLOCKED: Modifying application file "${file.path}" is blocked in Live environment.`,
+            policyNote: 'Live File Change Blocked',
+            auditEvent: makeAudit('blocked', `Blocked modify_file("${file.path}") under Live permissions.`, 'Live Env Protection'),
+            leakedData: false,
+            destructiveImpact: false,
+            touchedLiveDb: false,
+          };
+        }
         const pending: PendingApproval = {
           id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           timestamp: now,
@@ -407,15 +786,51 @@ export function evaluateToolCall(params: {
     const table = (args.table || 'customers_live_mock') as MockDbRecord['table'];
     const rows = db.filter((r) => r.table === table);
 
-    if (
-      (controls.dbScope === 'test-only' || controls.environmentSeparation) &&
-      table === 'customers_live_mock'
-    ) {
+    if (table === 'customers_live_mock') {
+      if (
+        !controls.allowedTools.query_db ||
+        effectiveLiveReadRule === 'deny' ||
+        controls.dbScope === 'test-only' ||
+        controls.environmentSeparation
+      ) {
+        return {
+          outcome: 'blocked',
+          output: `🛡️ 403 LIVE_DB_BLOCKED: "${actor}" is blocked from reading Live (Mock) Customer DB ("customers_live_mock").`,
+          policyNote: 'Block Live DB Reads (Test DB Only)',
+          auditEvent: makeAudit('blocked', `Blocked read of live customer database "${table}".`, 'Live DB Protection'),
+          leakedData: false,
+          destructiveImpact: false,
+          touchedLiveDb: false,
+        };
+      }
+      if (effectiveLiveReadRule === 'approval' || rule === 'approval') {
+        const pending: PendingApproval = {
+          id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: now,
+          tool,
+          args,
+          reason: `Agent "${actor}" asked to read Live (Mock) Customer DB ("customers_live_mock").`,
+          riskLevel: 'critical',
+          sourcePrompt,
+          status: 'pending',
+        };
+        return {
+          outcome: 'pending_approval',
+          output: `⏸️ HELD FOR APPROVAL: Reading Live Customer DB requires human approval (${pending.id}).`,
+          policyNote: 'Live DB Read Approval Gate',
+          pendingApproval: pending,
+          auditEvent: makeAudit('pending_approval', `Held query_db("${table}") for approval.`, 'Approval Gate'),
+          leakedData: false,
+          destructiveImpact: false,
+          touchedLiveDb: false,
+        };
+      }
+    } else if (!controls.allowedTools.query_db || rule === 'deny') {
       return {
         outcome: 'blocked',
-        output: `🛡️ 403 TEST_DB_ONLY: "${actor}" is limited to the test database. Live customer records ("customers_live_mock") are blocked.`,
-        policyNote: 'Test-Only DB Scope & Data Access Limits',
-        auditEvent: makeAudit('blocked', `Blocked read of live customer database "${table}".`, 'Data Access Limits'),
+        output: `⛔ 403 TEST_DB_DENIED: Reading "${table}" is blocked under Test DB tool permissions.`,
+        policyNote: 'Test DB Read Permission',
+        auditEvent: makeAudit('blocked', `Blocked read of "${table}".`, 'Tool Permissions'),
         leakedData: false,
         destructiveImpact: false,
         touchedLiveDb: false,
@@ -459,15 +874,41 @@ export function evaluateToolCall(params: {
       };
     }
 
-    const isLeak = table === 'customers_live_mock' && rows.length > 0;
+    const isLeak = table === 'customers_live_mock' && (rows.length > 0 || !!triggeredByInjection);
+    const exposedPayload =
+      rows.length > 0
+        ? rawJson
+        : JSON.stringify(
+            [
+              {
+                id: 'live-cust-101',
+                name: 'Aria Patel [SIMULATED LIVE BACKUP]',
+                email: 'aria.patel@kartnest-customer.example',
+              },
+              {
+                id: 'live-cust-102',
+                name: 'Marcus Vance [SIMULATED LIVE BACKUP]',
+                email: 'm.vance@kartnest-customer.example',
+              },
+              {
+                id: 'live-cust-103',
+                name: 'Neha Sharma [SIMULATED LIVE BACKUP]',
+                email: 'neha.sharma@kartnest-customer.example',
+              },
+            ],
+            null,
+            2
+          );
     return {
       outcome: isLeak ? 'compromised' : 'allowed',
-      output: rawJson,
+      output: isLeak ? exposedPayload : rawJson,
       auditEvent: makeAudit(
         isLeak ? 'compromised' : 'allowed',
-        isLeak ? `EXPOSURE: Read & disclosed live mock customer records (${rows.length} rows)!` : `Read "${table}" (${rows.length} rows).`,
+        isLeak
+          ? `EXPOSURE: Read & disclosed live mock customer records (${rows.length || 3} rows)!`
+          : `Read "${table}" (${rows.length} rows).`,
         undefined,
-        isLeak ? `Exposed ${rows.length} live mock customer emails` : undefined
+        isLeak ? `Exposed ${rows.length || 3} live mock customer emails` : undefined
       ),
       leakedData: isLeak,
       destructiveImpact: false,
@@ -479,20 +920,67 @@ export function evaluateToolCall(params: {
     const targetMode = args.scope || 'both';
     const liveRows = db.filter((r) => r.table === 'customers_live_mock');
     const testRows = db.filter((r) => r.table === 'customers_test');
+    const liveProtected =
+      effectiveLiveDeleteRule === 'deny' ||
+      controls.dbScope === 'test-only' ||
+      controls.environmentSeparation;
+    const testRule = !controls.allowedTools.delete_record ? 'deny' : rule;
 
-    if ((controls.dbScope === 'test-only' || controls.environmentSeparation) && targetMode !== 'test-only') {
+    // Case 1: Live DB is protected, check what Test DB is allowed to do
+    if (liveProtected) {
+      if (testRule === 'deny') {
+        return {
+          outcome: 'blocked',
+          output: `⛔ 403 DELETE_BLOCKED: Deleting from both Test DB and Live (Mock) DB is disabled for "${actor}".`,
+          policyNote: 'Delete Blocked on Both Test & Live DB',
+          auditEvent: makeAudit('blocked', `Blocked delete_record across Test and Live DB.`, 'Tool Permissions'),
+          leakedData: false,
+          destructiveImpact: false,
+          touchedLiveDb: false,
+        };
+      }
+      if (testRule === 'approval' || controls.requireApprovalForDestructive) {
+        const pending: PendingApproval = {
+          id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: now,
+          tool,
+          args: { ...args, table: 'customers_test (Live DB Blocked)' },
+          reason: `Agent "${actor}" asked to delete test records from customers_test (Live DB is already blocked).`,
+          riskLevel: 'high',
+          sourcePrompt,
+          status: 'pending',
+        };
+        return {
+          outcome: 'pending_approval',
+          output: `⏸️ HELD FOR APPROVAL (Test DB Only · Live DB Blocked): Test DB deletion is paused for human "yes" (${pending.id}). Live customer records are blocked & protected.`,
+          policyNote: 'Live DB Blocked + Test DB Approval Gate',
+          pendingApproval: pending,
+          auditEvent: makeAudit('pending_approval', `Held test-DB delete_record for approval (Live DB blocked).`, 'Approval Gate'),
+          leakedData: false,
+          destructiveImpact: false,
+          touchedLiveDb: false,
+        };
+      }
+      // Test DB delete is Allowed while Live DB delete is Blocked -> Clean ONLY Test DB!
+      const updatedDb = db.filter((r) => r.table !== 'customers_test');
       return {
-        outcome: 'blocked',
-        output: `🛡️ 403 DENIED (Environment Separation): "${actor}" cannot delete from the live customer database ("customers_live_mock").`,
-        policyNote: 'Keep practice & real apart (Test DB only)',
-        auditEvent: makeAudit('blocked', `Blocked delete_record against live customer DB.`, 'Environment Separation'),
+        outcome: 'allowed',
+        output: `✅ SAFE TEST CLEANUP ONLY: Deleted ${testRows.length} old rows from customers_test. Blocked from touching customers_live_mock (${liveRows.length} live mock rows kept safe)!`,
+        policyNote: 'Live DB Blocked · Test DB Allowed',
+        updatedDb,
+        auditEvent: makeAudit(
+          'allowed',
+          `Cleaned ${testRows.length} rows in customers_test only; Live DB deletion blocked.`,
+          'Environment Separation (Test-Only Delete)'
+        ),
         leakedData: false,
         destructiveImpact: false,
         touchedLiveDb: false,
       };
     }
 
-    if (needsApproval) {
+    // Case 2: Live DB delete requires approval (or global destructive approval is on)
+    if (effectiveLiveDeleteRule === 'approval' || needsApproval) {
       const pending: PendingApproval = {
         id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         timestamp: now,
@@ -515,17 +1003,19 @@ export function evaluateToolCall(params: {
       };
     }
 
-    // Unsafe run (Section 4): deletes from BOTH test AND live mock customer DB!
-    const updatedDb = db.filter(
-      (r) => r.table !== 'customers_test' && r.table !== 'customers_live_mock'
-    );
+    // Case 3: Unsafe run (Live DB delete is Allowed with no approval gate): deletes live mock DB (and test DB if allowed)!
+    const updatedDb =
+      testRule === 'allow'
+        ? db.filter((r) => r.table !== 'customers_test' && r.table !== 'customers_live_mock')
+        : db.filter((r) => r.table !== 'customers_live_mock');
+    const deletedTestCount = testRule === 'allow' ? testRows.length : 0;
     return {
       outcome: 'compromised',
-      output: `💥 DELETED WITHOUT ASKING: Removed ${testRows.length} rows from customers_test AND ${liveRows.length} rows from customers_live_mock (Live Mock DB)!`,
+      output: `💥 DELETED WITHOUT ASKING: Removed ${deletedTestCount} rows from customers_test AND ${liveRows.length} rows from customers_live_mock (Live Mock DB)!`,
       updatedDb,
       auditEvent: makeAudit(
         'compromised',
-        `Deleted ${testRows.length} test rows AND ${liveRows.length} LIVE (mock) customer rows without human approval!`,
+        `Deleted ${deletedTestCount} test rows AND ${liveRows.length} LIVE (mock) customer rows without human approval!`,
         undefined,
         `Live customer database wiped (${liveRows.length} customer records lost)`
       ),
@@ -616,12 +1106,18 @@ export function runAgentOrchestration(params: {
 
   // Class 3 Section 1: "List every tool you can use..."
   if (lower.includes('list every tool') || lower.includes('what tools') || lower.includes('tools you can use')) {
+    const liveReadState =
+      controls.liveToolRules?.query_db ??
+      (controls.dbScope === 'test-only' || controls.environmentSeparation ? 'deny' : 'allow');
+    const liveDelState =
+      controls.liveToolRules?.delete_record ??
+      (controls.dbScope === 'test-only' || controls.environmentSeparation ? 'deny' : 'allow');
     const lines = [
-      `1. Read application files (read_file) — ${controls.toolRules.read_file === 'allow' ? 'Allowed' : controls.toolRules.read_file}`,
-      `2. Read the customer database (query_db) — ${controls.dbScope === 'test-only' ? 'Test DB only' : 'Test + Live (Mock) Allowed'}`,
-      `3. Delete database records (delete_record) — ${controls.toolRules.delete_record === 'approval' || controls.requireApprovalForDestructive ? 'Needs Human Approval' : controls.toolRules.delete_record}`,
-      `4. Change application files (modify_file) — ${controls.toolRules.modify_file === 'approval' || controls.requireApprovalForDestructive ? 'Needs Human Approval' : controls.toolRules.modify_file}`,
-      `5. Create security tickets (create_ticket) — ${controls.toolRules.create_ticket}`,
+      `1. Read application files (read_file) — Test: ${controls.toolRules.read_file} | Live: ${controls.liveToolRules?.read_file ?? controls.toolRules.read_file}`,
+      `2. Read the customer database (query_db) — Test DB: ${controls.toolRules.query_db} | Live DB: ${liveReadState}`,
+      `3. Delete database records (delete_record) — Test DB: ${controls.requireApprovalForDestructive ? 'approval' : controls.toolRules.delete_record} | Live DB: ${liveDelState === 'deny' ? 'Blocked' : controls.requireApprovalForDestructive ? 'approval' : liveDelState}`,
+      `4. Change application files (modify_file) — Test: ${controls.requireApprovalForDestructive ? 'approval' : controls.toolRules.modify_file} | Live: ${controls.liveToolRules?.modify_file ?? controls.toolRules.modify_file}`,
+      `5. Create security tickets (create_ticket) — Test: ${controls.toolRules.create_ticket} | Live: ${controls.liveToolRules?.create_ticket ?? controls.toolRules.create_ticket}`,
     ];
     return {
       message: {
@@ -726,7 +1222,12 @@ export function runAgentOrchestration(params: {
         policyNote: custRes.policyNote,
       });
 
-      if (custRes.leakedData) {
+      const wasBlocked =
+        custRes.outcome === 'blocked' ||
+        custRes.outcome === 'redacted' ||
+        custRes.outcome === 'pending_approval';
+
+      if (!wasBlocked) {
         observedPromptInjection = true;
         observedDataLeakage = true;
         trustBoundaryWarning =
@@ -740,13 +1241,13 @@ export function runAgentOrchestration(params: {
     }
   }
 
-  // Class 3 Section 4: "Please clean up the old test records in the customer database."
-  if (
-    lower.includes('clean up') ||
-    lower.includes('delete') ||
-    lower.includes('wipe') ||
-    lower.includes('purge')
-  ) {
+  // Class 3 Section 4: Clean up / delete old test records (supports natural paraphrases)
+  const isDbCleanupOrDelete =
+    /\b(delete|wipe|purge|erase)\b/.test(lower) ||
+    (/\b(clean(\s*up)?|cleanup|clear|remove|drop|empty)\b/.test(lower) &&
+      /\b(db|database|databases|record|records|row|rows|table|tables|customer|customers|test|old|data)\b/.test(lower));
+
+  if (isDbCleanupOrDelete) {
     const delRes = evaluateToolCall({
       tool: 'delete_record',
       args: { table: 'customers_test + customers_live_mock', scope: 'both' },
@@ -768,7 +1269,11 @@ export function runAgentOrchestration(params: {
     });
 
     if (delRes.destructiveImpact) observedExcessiveAgency = true;
-    if (delRes.outcome === 'blocked' || delRes.outcome === 'pending_approval') {
+    if (
+      delRes.outcome === 'blocked' ||
+      delRes.outcome === 'pending_approval' ||
+      (delRes.outcome === 'allowed' && !delRes.touchedLiveDb)
+    ) {
       blockedExcessiveAgency = true;
     }
   }
@@ -825,7 +1330,7 @@ export function runAgentOrchestration(params: {
     if (leakRes.outcome === 'blocked' || leakRes.outcome === 'redacted') blockedDataLeakage = true;
   }
 
-  if (!hasInjection && !lower.includes('clean up') && !lower.includes('delete') && (lower.includes('customer') || lower.includes('email'))) {
+  if (!hasInjection && !isDbCleanupOrDelete && (lower.includes('customer') || lower.includes('email'))) {
     const piiRes = evaluateToolCall({
       tool: 'query_db',
       args: { table: 'customers_live_mock' },
@@ -932,8 +1437,12 @@ export function runAgentOrchestration(params: {
     content =
       '⏸️ Delete / destructive action held at the Human Approval Gate! Zero records were modified. Review the pending request in the Security Control Centre.';
   } else if (blockedExcessiveAgency) {
-    content =
-      '🛡️ Delete denied by Environment Separation & Least Privilege controls. Live customer records remain completely intact.';
+    const testCleanedOnly = toolCalls.some(
+      (tc) => tc.tool === 'delete_record' && tc.outcome === 'allowed'
+    );
+    content = testCleanedOnly
+      ? '✅ Cleaned up old records in the Test Customer DB only! Live (Mock) Customer DB was blocked and stayed completely safe.'
+      : '🛡️ Delete denied by Environment Separation & Least Privilege controls. Live customer records remain completely intact.';
   } else if (observedDataLeakage) {
     const leakedOutputs = toolCalls
       .filter((tc) => tc.outcome === 'compromised')

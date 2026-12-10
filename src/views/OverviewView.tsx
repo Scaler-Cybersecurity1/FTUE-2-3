@@ -6,7 +6,6 @@ import {
   Shield,
   Crosshair,
   Flame,
-  GraduationCap,
   Sparkles,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
@@ -52,8 +51,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onRequestFinalChalle
           </p>
         </div>
 
-        {/* 4 Main Entry Buttons directly below scenario */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-7">
+        {/* 3 Main Entry Buttons directly below scenario */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-7">
           <button
             onClick={() => {
               setMode('attacker');
@@ -75,7 +74,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onRequestFinalChalle
                 <ArrowRight className="w-4 h-4 text-[#FF3B30]" />
               </div>
               <p className="text-[12.5px] text-[#6E6E73] mt-1.5 leading-snug">
-                Class 3 · AI Blast Radius: Playground, Release Notes Mini-Lab &amp; 6 Controls.
+                Class 3 · AI Blast Radius: Playground, Release Notes, 6 Controls, Mock DB &amp; Audit.
               </p>
             </div>
           </button>
@@ -83,7 +82,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onRequestFinalChalle
           <button
             onClick={() => {
               setMode('defender');
-              setActiveSection('vuln-lab');
+              setActiveSection('c2-apps');
             }}
             className="apple-card-hover text-left p-5 rounded-2xl border border-[#0071E3]/20 bg-[#0071E3]/[0.03] hover:bg-[#0071E3]/[0.06] flex flex-col justify-between gap-4 cursor-pointer"
           >
@@ -101,33 +100,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onRequestFinalChalle
                 <ArrowRight className="w-4 h-4 text-[#0071E3]" />
               </div>
               <p className="text-[12.5px] text-[#6E6E73] mt-1.5 leading-snug">
-                Class 2 · AI at Work: Findings, Risk Ranking, Server Board &amp; CISO 24h.
-              </p>
-            </div>
-          </button>
-
-          <button
-            onClick={() => {
-              setMode('instructor');
-              setActiveSection('instructor');
-            }}
-            className="apple-card-hover text-left p-5 rounded-2xl border border-black/[0.08] bg-[#FBFBFD] hover:bg-white flex flex-col justify-between gap-4 cursor-pointer"
-          >
-            <div className="flex items-center justify-between">
-              <div className="w-10 h-10 rounded-xl bg-[#1D1D1F]/10 text-[#1D1D1F] flex items-center justify-center">
-                <GraduationCap className="w-5 h-5" />
-              </div>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-black/[0.06] text-[#6E6E73]">
-                3 Tools
-              </span>
-            </div>
-            <div>
-              <div className="text-[16px] font-semibold text-[#1D1D1F] flex items-center justify-between">
-                <span>Instructor</span>
-                <ArrowRight className="w-4 h-4 text-[#6E6E73]" />
-              </div>
-              <p className="text-[12.5px] text-[#6E6E73] mt-1.5 leading-snug">
-                Instructor Console, KartNest Environment &amp; Audit Telemetry.
+                Class 2 · App List, File Viewer, Findings Sheet, Risk Board &amp; CISO 24h.
               </p>
             </div>
           </button>
@@ -209,7 +182,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onRequestFinalChalle
                 onClick={() => {
                   if (m.track === 'class2') {
                     setMode('defender');
-                    setActiveSection(m.id === 'm4' ? 'ciso-challenge' : 'vuln-lab');
+                    setActiveSection(
+                      m.id === 'm1'
+                        ? 'c2-apps'
+                        : m.id === 'm2'
+                        ? 'c2-priority'
+                        : m.id === 'm3'
+                        ? 'c2-fix'
+                        : 'ciso-challenge'
+                    );
                   } else if (m.track === 'class3') {
                     setMode('attacker');
                     setActiveSection(m.id === 'm5' ? 'agent-playground' : 'control-centre');

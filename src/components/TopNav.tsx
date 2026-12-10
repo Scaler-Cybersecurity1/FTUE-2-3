@@ -5,12 +5,19 @@ import {
   BookOpen,
   Power,
   Award,
+  Menu,
+  Bot,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
 
 export const TopNav: React.FC = () => {
   const {
+    activeSection,
     setActiveSection,
+    sidebarOpen,
+    setSidebarOpen,
+    analystDrawerOpen,
+    setAnalystDrawerOpen,
     score,
     missions,
     controls,
@@ -22,6 +29,9 @@ export const TopNav: React.FC = () => {
 
   const completedCount = missions.filter((m) => m.completed).length;
   const pendingCount = pendingApprovals.filter((p) => p.status === 'pending').length;
+  const isInTrack = activeSection !== 'overview';
+  const isClass2 =
+    activeSection.startsWith('c2-') || activeSection === 'ciso-challenge';
 
   return (
     <header className="sticky top-0 z-30 apple-glass border-b border-black/[0.06]">
@@ -31,23 +41,34 @@ export const TopNav: React.FC = () => {
           <span>{instructorSettings.liveDemoBanner}</span>
         </div>
       )}
-      <div className="h-14 px-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="h-14 px-4 sm:px-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {isInTrack && (
+            <button
+              onClick={() => setSidebarOpen((p) => !p)}
+              className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-black/[0.05] text-[#1D1D1F] transition-colors cursor-pointer shrink-0"
+              title={sidebarOpen ? 'Hide navigation sidebar' : 'Show navigation sidebar'}
+              aria-label="Toggle navigation sidebar"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             onClick={() => setActiveSection('overview')}
-            className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
             title="Return to Front Dashboard"
           >
-            <div className="w-8 h-8 rounded-[9px] bg-gradient-to-b from-[#1D1D1F] to-[#3A3A3C] flex items-center justify-center shadow-sm group-hover:scale-[1.03] transition-transform">
+            <div className="w-8 h-8 rounded-[9px] bg-gradient-to-b from-[#1D1D1F] to-[#3A3A3C] flex items-center justify-center shadow-sm group-hover:scale-[1.03] transition-transform shrink-0">
               <Shield className="w-4 h-4 text-white" />
             </div>
             <div className="flex items-baseline gap-2.5 truncate">
               <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#1D1D1F]">
                 AgentSec Arena
               </span>
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-black/[0.045] text-[#6E6E73]">
+              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-black/[0.045] text-[#6E6E73]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#34C759]" />
-                KartNest · Simulated Sandbox
+                KartNest · Sandbox
               </span>
             </div>
           </button>
@@ -62,8 +83,23 @@ export const TopNav: React.FC = () => {
           )}
           {pendingCount > 0 && (
             <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FF9500]/15 text-[#C96B00] text-[11.5px] font-semibold tabular-nums">
-              {pendingCount} Pending Approval
+              {pendingCount} Pending
             </span>
+          )}
+
+          {isClass2 && (
+            <button
+              onClick={() => setAnalystDrawerOpen((p) => !p)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors cursor-pointer ${
+                analystDrawerOpen
+                  ? 'bg-[#5E5CE6] text-white border-[#5E5CE6]'
+                  : 'bg-white text-[#5E5CE6] border-[#5E5CE6]/30 hover:bg-[#5E5CE6]/[0.06]'
+              }`}
+              title="Toggle AI Security Analyst Panel"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>AI Analyst</span>
+            </button>
           )}
 
           <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-black/[0.04] text-[12px] font-medium text-[#1D1D1F] tabular-nums">
@@ -71,7 +107,7 @@ export const TopNav: React.FC = () => {
             <span>{score} pts</span>
             <span className="text-black/20">|</span>
             <span className="text-[#6E6E73]">
-              {completedCount}/{missions.length} missions
+              {completedCount}/{missions.length}
             </span>
           </div>
 
@@ -81,7 +117,7 @@ export const TopNav: React.FC = () => {
             title="Case Studies & Teaching Guardrails"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#5E5CE6]" />
-            <span className="hidden lg:inline">Case Studies</span>
+            <span className="hidden lg:inline">Cases</span>
           </button>
 
           <button
