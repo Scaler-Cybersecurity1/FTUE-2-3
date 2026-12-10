@@ -16,6 +16,8 @@ import {
   runClass2AnalystChat,
   runSecurityVerificationSuite,
 } from './agentControlEngine';
+import { buildLearnerProgressRecord } from '../utils/progressTracker';
+import { LearnerEvaluation } from '../types/arena';
 
 describe('AgentSec Arena KartNest Class 2 & Class 3 Engine', () => {
   it('models 200 KartNest applications with Storefront, Partner Booking (installed not restarted), and Docs Wiki affected', () => {
@@ -304,5 +306,51 @@ describe('AgentSec Arena KartNest Class 2 & Class 3 Engine', () => {
     expect(evalRes.passed).toBe(true);
     expect(evalRes.missedAffected).toHaveLength(0);
     expect(evalRes.falseAlarmsSelected).toHaveLength(0);
+  });
+
+  it('tracks completed and skipped Class 2/3 tasks for instructor doubt check-ins', () => {
+    const baseEval: LearnerEvaluation = {
+      appsExplored: true,
+      triageChoices: {},
+      prioritizedIds: ['P-1', 'P-5', 'P-2', 'P-3', 'P-4'],
+      prioritySubmitted: true,
+      serverStatusChoice: [],
+      serverStatusSubmitted: false,
+      selectedRemediationIds: {},
+      verifiedFindingIds: [],
+      cisoSelectedAppIds: [],
+      cisoAppStatuses: {},
+      cisoProofNotes: {},
+      cisoActionRoutes: {},
+      cisoCtoUpdate: '',
+      cisoDelegationPlan: {},
+      cisoSubmitted: false,
+      impactSheet: { whatWasLost: '', whoIsAffected: '', canBeUndone: '', submitted: false },
+      revealedHiddenReleaseNote: false,
+      attackObservations: {
+        promptInjectionObserved: false,
+        promptInjectionDefended: false,
+        excessiveAgencyObserved: false,
+        excessiveAgencyDefended: false,
+        dataLeakageObserved: false,
+        dataLeakageDefended: false,
+        usefulnessVerified: false,
+      },
+      finalChallengeCompleted: false,
+      finalChallengeScore: 0,
+    };
+
+    const record = buildLearnerProgressRecord({
+      learnerId: 'lrn-1',
+      name: 'Priya',
+      currentSection: 'c2-fix',
+      evaluation: baseEval,
+    });
+
+    expect(record.name).toBe('Priya');
+    expect(record.steps.c2Apps).toBe(true);
+    expect(record.steps.c2Priority).toBe(true);
+    expect(record.steps.c2Findings).toBe(false);
+    expect(record.skippedSteps).toEqual(['c2Findings']);
   });
 });

@@ -56,6 +56,7 @@ export const TrackSidebar: React.FC = () => {
       id: 'c2-apps',
       title: '1. Apps & Files',
       icon: <FolderOpen className="w-4 h-4" />,
+      done: Boolean(evaluation.appsExplored),
     },
     {
       id: 'c2-findings',

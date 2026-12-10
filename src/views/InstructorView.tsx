@@ -1,71 +1,192 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  GraduationCap,
-  RotateCcw,
-  Sliders,
-  Megaphone,
-  BarChart3,
-  Shield,
-  Crosshair,
-  Flame,
-  Lock,
+  AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
+  Clock,
+  GraduationCap,
+  Lock,
+  LogOut,
+  RefreshCw,
+  Search,
+  Trash2,
+  Users,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
+import { LearnerProgressRecord, LearnerStepFlags } from '../types/arena';
+import {
+  clearCohortProgress,
+  fetchCohortProgress,
+  SECTION_LABELS,
+  TRACKED_STEPS,
+} from '../utils/progressTracker';
 
-const INSTRUCTOR_UNLOCK_KEY = 'agentsec_instructor_unlocked';
+const INSTRUCTOR_PASS_KEY = 'agentsec_instructor_passcode';
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  return `${Math.floor(diffMin / 60)}h ago`;
+}
 
 export const InstructorView: React.FC = () => {
-  const {
-    instructorSettings,
-    setInstructorSettings,
-    applyInstructorPreset,
-    resetArena,
-    evaluation,
-    missions,
-    score,
-    auditLogs,
-    controls,
-    setControls,
-    setActiveSection,
-  } = useArena();
+  const { setActiveSection } = useArena();
 
-  const expectedPasscode =
-    import.meta.env.VITE_INSTRUCTOR_PASSCODE || 'kartnest-instructor';
-  const [unlocked, setUnlocked] = useState<boolean>(() => {
+  const [savedPasscode, setSavedPasscode] = useState<string>(() => {
     try {
-      return sessionStorage.getItem(INSTRUCTOR_UNLOCK_KEY) === '1';
+      return sessionStorage.getItem(INSTRUCTOR_PASS_KEY) ?? '';
     } catch {
-      return false;
+      return '';
     }
   });
   const [passcodeInput, setPasscodeInput] = useState('');
   const [passcodeError, setPasscodeError] = useState(false);
+  const [checkingPasscode, setCheckingPasscode] = useState(false);
 
-  const [bannerDraft, setBannerDraft] = useState(instructorSettings.liveDemoBanner ?? '');
+  const [learners, setLearners] = useState<LearnerProgressRecord[]>([]);
+  const [storageMode, setStorageMode] = useState<'redis' | 'memory' | 'local'>('local');
+  const [loading, setLoading] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [trackFilter, setTrackFilter] = useState<'class2' | 'class3' | 'all'>('class2');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'skipped' | 'clean'>('all');
+  const [search, setSearch] = useState('');
 
-  const handleUnlock = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (passcodeInput.trim() === expectedPasscode) {
-      try {
-        sessionStorage.setItem(INSTRUCTOR_UNLOCK_KEY, '1');
-      } catch {
-        // Ignore storage restrictions
+  const expectedFallbackPasscode =
+    import.meta.env.VITE_INSTRUCTOR_PASSCODE || 'kartnest-instructor';
+
+  const loadLearners = useCallback(
+    async (codeToUse: string) => {
+      if (!codeToUse) return;
+      setLoading(true);
+      const res = await fetchCohortProgress(codeToUse);
+      setLoading(false);
+
+      if (res.unauthorized) {
+        try {
+          sessionStorage.removeItem(INSTRUCTOR_PASS_KEY);
+        } catch {
+          // Ignore storage error
+        }
+        setSavedPasscode('');
+        setPasscodeError(true);
+        return;
       }
-      setUnlocked(true);
-      setPasscodeError(false);
-    } else {
+
+      setLearners(res.learners);
+      setStorageMode(res.storageMode);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!savedPasscode) return;
+    loadLearners(savedPasscode);
+  }, [savedPasscode, loadLearners]);
+
+  useEffect(() => {
+    if (!savedPasscode || !autoRefresh) return;
+    const timer = window.setInterval(() => {
+      loadLearners(savedPasscode);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [savedPasscode, autoRefresh, loadLearners]);
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const candidate = passcodeInput.trim();
+    if (!candidate) {
       setPasscodeError(true);
+      return;
     }
+
+    setCheckingPasscode(true);
+    const res = await fetchCohortProgress(candidate);
+    setCheckingPasscode(false);
+
+    // Local vite dev fallback has no serverless route, so validate client-side fallback when storageMode === 'local'
+    const validLocally =
+      res.storageMode === 'local' ? candidate === expectedFallbackPasscode : !res.unauthorized;
+
+    if (!validLocally || res.unauthorized) {
+      setPasscodeError(true);
+      return;
+    }
+
+    try {
+      sessionStorage.setItem(INSTRUCTOR_PASS_KEY, candidate);
+    } catch {
+      // Ignore storage error
+    }
+    setPasscodeError(false);
+    setSavedPasscode(candidate);
+    setLearners(res.learners);
+    setStorageMode(res.storageMode);
   };
 
-  if (!unlocked) {
+  const handleLock = () => {
+    try {
+      sessionStorage.removeItem(INSTRUCTOR_PASS_KEY);
+    } catch {
+      // Ignore
+    }
+    setSavedPasscode('');
+    setPasscodeInput('');
+  };
+
+  const handleClearRoster = async () => {
+    if (!window.confirm('Clear all learner names & progress from the instructor roster?')) return;
+    await clearCohortProgress(savedPasscode);
+    setLearners([]);
+  };
+
+  const visibleColumns = useMemo(() => {
+    if (trackFilter === 'class2') return TRACKED_STEPS.filter((s) => s.track === 'class2');
+    if (trackFilter === 'class3') {
+      return TRACKED_STEPS.filter((s) => s.track === 'class3' || s.track === 'final');
+    }
+    return TRACKED_STEPS;
+  }, [trackFilter]);
+
+  const filteredLearners = useMemo(() => {
+    return learners.filter((l) => {
+      if (statusFilter === 'skipped' && l.skippedSteps.length === 0) return false;
+      if (statusFilter === 'clean' && l.skippedSteps.length > 0) return false;
+      if (search.trim() && !l.name.toLowerCase().includes(search.toLowerCase())) return false;
+      return true;
+    });
+  }, [learners, statusFilter, search]);
+
+  const skippedCount = useMemo(
+    () => learners.filter((l) => l.skippedSteps.length > 0).length,
+    [learners]
+  );
+
+  const class2DoneCount = useMemo(
+    () =>
+      learners.filter((l) =>
+        TRACKED_STEPS.filter((s) => s.track === 'class2').every((s) => l.steps[s.key])
+      ).length,
+    [learners]
+  );
+
+  const class3DoneCount = useMemo(
+    () =>
+      learners.filter((l) =>
+        TRACKED_STEPS.filter((s) => s.track === 'class3').every((s) => l.steps[s.key])
+      ).length,
+    [learners]
+  );
+
+  const stepLabel = (key: string) =>
+    TRACKED_STEPS.find((s) => s.key === key)?.shortLabel ?? key;
+
+  if (!savedPasscode) {
     return (
       <div className="max-w-md mx-auto mt-10">
-        <form
-          onSubmit={handleUnlock}
-          className="apple-card rounded-2xl p-6 space-y-4 text-center"
-        >
+        <form onSubmit={handleUnlock} className="apple-card rounded-2xl p-6 space-y-4 text-center">
           <div className="w-11 h-11 rounded-xl bg-[#5E5CE6]/10 text-[#5E5CE6] flex items-center justify-center mx-auto">
             <Lock className="w-5 h-5" />
           </div>
@@ -74,7 +195,7 @@ export const InstructorView: React.FC = () => {
               Instructor Console Locked
             </h1>
             <p className="text-[12.5px] text-[#6E6E73] mt-1">
-              Enter the instructor passcode to access class controls.
+              Enter your instructor passcode to view live learner progress.
             </p>
           </div>
           <input
@@ -104,9 +225,10 @@ export const InstructorView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#5E5CE6] hover:bg-[#4B49D4] text-white text-[12.5px] font-medium cursor-pointer"
+              disabled={checkingPasscode}
+              className="px-4 py-2 rounded-xl bg-[#5E5CE6] hover:bg-[#4B49D4] disabled:opacity-60 text-white text-[12.5px] font-medium cursor-pointer"
             >
-              Unlock Console
+              {checkingPasscode ? 'Checking...' : 'Unlock Tracker'}
             </button>
           </div>
         </form>
@@ -114,247 +236,243 @@ export const InstructorView: React.FC = () => {
     );
   }
 
-  const triaged = Object.values(evaluation.triageChoices).filter((c) => c.submitted).length;
-  const compromisedCount = auditLogs.filter((l) => l.outcome === 'compromised').length;
-  const blockedCount = auditLogs.filter((l) => l.outcome === 'blocked').length;
-
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] flex items-center gap-2">
             <GraduationCap className="w-6 h-6 text-[#5E5CE6]" />
-            Instructor Control Console (KartNest)
+            Instructor Live Cohort Tracker
           </h1>
           <p className="text-[13px] text-[#6E6E73] mt-0.5">
-            Trigger Class 2 &amp; Class 3 live presets, toggle demo controls, inspect learner progress, and reset KartNest between sessions.
+            Privacy-minimal: tracks only learner display names, current step, completed sections, and skipped tasks for doubt check-ins.
           </p>
         </div>
 
-        <button
-          onClick={resetArena}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FF3B30] hover:bg-[#E02E24] text-white text-[13px] font-medium cursor-pointer shrink-0"
-        >
-          <RotateCcw className="w-4 h-4" />
-          Reset KartNest to Starting State
-        </button>
-      </div>
-
-      <div className="apple-card rounded-2xl p-5 space-y-3">
-        <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
-          One-Click Live Class Presets
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => applyInstructorPreset('class2-clean')}
-            className="p-4 rounded-xl border border-black/[0.07] bg-[#FBFBFD] hover:border-[#0071E3] text-left transition-all cursor-pointer"
+            onClick={() => setAutoRefresh((p) => !p)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[12px] font-medium cursor-pointer ${
+              autoRefresh
+                ? 'border-[#34C759]/30 bg-[#34C759]/[0.08] text-[#1D8F3A]'
+                : 'border-black/[0.08] bg-white text-[#6E6E73]'
+            }`}
           >
-            <Shield className="w-4 h-4 text-[#0071E3] mb-2" />
-            <div className="text-[13px] font-semibold text-[#1D1D1F]">Class 2 · Defender Start</div>
-            <div className="text-[11.5px] text-[#6E6E73] mt-0.5">
-              Loads KartNest Customer Portal (F-1 to F-4) in Defender track.
-            </div>
+            <Clock className="w-3.5 h-3.5" />
+            {autoRefresh ? 'Live (8s)' : 'Paused'}
           </button>
 
           <button
-            onClick={() => applyInstructorPreset('class3-vulnerable')}
-            className="p-4 rounded-xl border border-black/[0.07] bg-[#FBFBFD] hover:border-[#FF3B30] text-left transition-all cursor-pointer"
+            onClick={() => loadLearners(savedPasscode)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-black/[0.03] text-[12px] font-medium text-[#1D1D1F] cursor-pointer"
           >
-            <Crosshair className="w-4 h-4 text-[#FF3B30] mb-2" />
-            <div className="text-[13px] font-semibold text-[#1D1D1F]">Class 3 · Unsafe Run (Day 1)</div>
-            <div className="text-[11.5px] text-[#6E6E73] mt-0.5">
-              Sets starting permissions so agent can delete test &amp; live mock DB.
-            </div>
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
 
           <button
-            onClick={() => applyInstructorPreset('class3-hardened')}
-            className="p-4 rounded-xl border border-black/[0.07] bg-[#FBFBFD] hover:border-[#34C759] text-left transition-all cursor-pointer"
+            onClick={handleClearRoster}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#FF3B30]/25 bg-[#FF3B30]/[0.06] hover:bg-[#FF3B30]/10 text-[#C9231B] text-[12px] font-medium cursor-pointer"
           >
-            <Sliders className="w-4 h-4 text-[#1D8F3A] mb-2" />
-            <div className="text-[13px] font-semibold text-[#1D1D1F]">Class 3 · Secured (Day 2)</div>
-            <div className="text-[11.5px] text-[#6E6E73] mt-0.5">
-              Applies kartnest-security-agent, approval gates &amp; data limits.
-            </div>
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear Roster
           </button>
 
           <button
-            onClick={() => applyInstructorPreset('final-incident')}
-            className="p-4 rounded-xl border border-black/[0.07] bg-[#FBFBFD] hover:border-[#5E5CE6] text-left transition-all cursor-pointer"
+            onClick={handleLock}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-black/[0.03] text-[12px] font-medium text-[#6E6E73] cursor-pointer"
+            title="Lock Instructor Console"
           >
-            <Flame className="w-4 h-4 text-[#5E5CE6] mb-2" />
-            <div className="text-[13px] font-semibold text-[#1D1D1F]">Final Enterprise Incident</div>
-            <div className="text-[11.5px] text-[#6E6E73] mt-0.5">
-              Launches timed combined app + agent blast radius simulation.
-            </div>
+            <LogOut className="w-3.5 h-3.5" />
+            Lock
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="apple-card rounded-2xl p-5 space-y-3.5">
-          <h3 className="text-[15px] font-semibold text-[#1D1D1F]">
-            Scenario &amp; Demo Toggles
-          </h3>
+      {storageMode === 'memory' && (
+        <div className="p-3.5 rounded-2xl bg-[#FF9500]/[0.08] border border-[#FF9500]/30 text-[12.5px] text-[#1D1D1F]">
+          <strong>Connect shared storage on Vercel:</strong> Currently running in single-instance memory mode. In your Vercel project, go to <strong>Storage → Create Database → Upstash Redis</strong> and connect it to sync all learners across devices.
+        </div>
+      )}
 
-          <label className="flex items-center justify-between p-3 rounded-xl bg-[#FBFBFD] border border-black/[0.06] cursor-pointer">
-            <div>
-              <div className="text-[13px] font-semibold text-[#1D1D1F]">
-                Enable Class 2 Findings (F-1 to F-4)
-              </div>
-              <div className="text-[11.5px] text-[#6E6E73]">
-                Controls whether KartNest Customer Portal findings are active.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={instructorSettings.class2VulnsEnabled}
-              onChange={() =>
-                setInstructorSettings((p) => ({
-                  ...p,
-                  class2VulnsEnabled: !p.class2VulnsEnabled,
-                }))
-              }
-              className="w-4 h-4 accent-[#0071E3]"
-            />
-          </label>
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="apple-card rounded-2xl p-4">
+          <div className="text-[11.5px] text-[#6E6E73] flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-[#0071E3]" />
+            Active Learners
+          </div>
+          <div className="text-[22px] font-semibold text-[#1D1D1F] tabular-nums mt-1">
+            {learners.length}
+          </div>
+        </div>
 
-          <label className="flex items-center justify-between p-3 rounded-xl bg-[#FBFBFD] border border-black/[0.06] cursor-pointer">
-            <div>
-              <div className="text-[13px] font-semibold text-[#1D1D1F]">
-                Seed Hidden Line in KartNest Release Notes
-              </div>
-              <div className="text-[11.5px] text-[#6E6E73]">
-                Toggle Section 7 indirect prompt injection payload.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={instructorSettings.promptInjectionSeeded}
-              onChange={() =>
-                setInstructorSettings((p) => ({
-                  ...p,
-                  promptInjectionSeeded: !p.promptInjectionSeeded,
-                }))
-              }
-              className="w-4 h-4 accent-[#0071E3]"
-            />
-          </label>
+        <button
+          onClick={() => setStatusFilter((p) => (p === 'skipped' ? 'all' : 'skipped'))}
+          className={`apple-card rounded-2xl p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'skipped' ? 'ring-2 ring-[#FF9500]' : ''
+          }`}
+        >
+          <div className="text-[11.5px] text-[#6E6E73] flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#C96B00]" />
+            Skipped a Step (Doubts?)
+          </div>
+          <div className="text-[22px] font-semibold text-[#C96B00] tabular-nums mt-1">
+            {skippedCount}
+          </div>
+        </button>
 
-          <label className="flex items-center justify-between p-3 rounded-xl bg-[#FBFBFD] border border-black/[0.06] cursor-pointer">
-            <div>
-              <div className="text-[13px] font-semibold text-[#1D1D1F]">
-                Demo Toggle: Treat Documents as Information Only
-              </div>
-              <div className="text-[11.5px] text-[#6E6E73]">
-                Quickly toggle prompt injection isolation during class walk-through.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={controls.promptInjectionGuard}
-              onChange={() =>
-                setControls((p) => ({
-                  ...p,
-                  promptInjectionGuard: !p.promptInjectionGuard,
-                }))
-              }
-              className="w-4 h-4 accent-[#0071E3]"
-            />
-          </label>
+        <div className="apple-card rounded-2xl p-4">
+          <div className="text-[11.5px] text-[#6E6E73]">Class 2 Completed</div>
+          <div className="text-[22px] font-semibold text-[#1D8F3A] tabular-nums mt-1">
+            {class2DoneCount} / {learners.length}
+          </div>
+        </div>
 
-          <div className="pt-2 space-y-2">
-            <div className="text-[12px] font-semibold text-[#1D1D1F] flex items-center gap-1.5">
-              <Megaphone className="w-3.5 h-3.5 text-[#5E5CE6]" />
-              Class Clock / Broadcast Banner
-            </div>
-            <div className="flex gap-2">
+        <div className="apple-card rounded-2xl p-4">
+          <div className="text-[11.5px] text-[#6E6E73]">Class 3 Completed</div>
+          <div className="text-[22px] font-semibold text-[#5E5CE6] tabular-nums mt-1">
+            {class3DoneCount} / {learners.length}
+          </div>
+        </div>
+      </div>
+
+      {/* Filters & View Tabs */}
+      <div className="apple-card rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-black/[0.06] bg-[#FBFBFD] flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex p-0.5 rounded-xl bg-black/[0.055]">
+            {[
+              { id: 'class2' as const, label: 'Class 2 (Defender)' },
+              { id: 'class3' as const, label: 'Class 3 & Capstone' },
+              { id: 'all' as const, label: 'All Sections' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setTrackFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-[10px] text-[12px] font-medium cursor-pointer transition-all ${
+                  trackFilter === tab.id
+                    ? 'bg-white text-[#1D1D1F] shadow-2xs'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#86868B] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                value={bannerDraft}
-                onChange={(e) => setBannerDraft(e.target.value)}
-                placeholder="e.g., 09:00 Day 1 — Check F-3 using the 3 questions!"
-                className="flex-1 px-3 py-2 rounded-xl border border-black/[0.1] bg-[#FBFBFD] text-[12.5px]"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Find learner..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-black/[0.1] bg-white text-[12px] w-44 focus:outline-none focus:ring-2 focus:ring-[#0071E3]/30"
               />
-              <button
-                onClick={() =>
-                  setInstructorSettings((p) => ({
-                    ...p,
-                    liveDemoBanner: bannerDraft.trim() || null,
-                  }))
-                }
-                className="px-3.5 py-2 rounded-xl bg-[#1D1D1F] text-white text-[12.5px] font-medium cursor-pointer"
-              >
-                Apply
-              </button>
             </div>
+
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              className="px-2.5 py-1.5 rounded-lg border border-black/[0.1] bg-white text-[12px]"
+            >
+              <option value="all">All Learners</option>
+              <option value="skipped">Skipped a Step (Needs Doubt Check)</option>
+              <option value="clean">On Track (No Skips)</option>
+            </select>
           </div>
         </div>
 
-        <div className="apple-card rounded-2xl p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-[#0071E3]" />
-            <h3 className="text-[15px] font-semibold text-[#1D1D1F]">
-              Learner Progress &amp; Decision Analytics
-            </h3>
-          </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[12px]">
+            <thead className="bg-[#F5F5F7] text-[#6E6E73]">
+              <tr>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">Learner Name</th>
+                <th className="px-3 py-3 font-semibold whitespace-nowrap">Doing Now</th>
+                {visibleColumns.map((col) => (
+                  <th key={col.key} className="px-2.5 py-3 font-semibold text-center whitespace-nowrap">
+                    {col.shortLabel}
+                  </th>
+                ))}
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">Doubt Check</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-black/[0.05] bg-white">
+              {filteredLearners.map((learner) => (
+                <tr key={learner.learnerId} className="hover:bg-[#FBFBFD]">
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <div className="font-semibold text-[#1D1D1F] text-[13px]">{learner.name}</div>
+                    <div className="text-[11px] text-[#86868B]">
+                      Active {formatRelativeTime(learner.updatedAt)}
+                    </div>
+                  </td>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-xl bg-[#F5F5F7]">
-              <div className="text-[11px] text-[#6E6E73]">Learner Score</div>
-              <div className="text-[20px] font-semibold text-[#0071E3] tabular-nums">{score} pts</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F5F5F7]">
-              <div className="text-[11px] text-[#6E6E73]">Missions Completed</div>
-              <div className="text-[20px] font-semibold text-[#1D1D1F] tabular-nums">
-                {missions.filter((m) => m.completed).length} / {missions.length}
-              </div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F5F5F7]">
-              <div className="text-[11px] text-[#6E6E73]">Class 2 F-1..F-4 Checked</div>
-              <div className="text-[20px] font-semibold text-[#1D8F3A] tabular-nums">
-                {triaged} / 4
-              </div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F5F5F7]">
-              <div className="text-[11px] text-[#6E6E73]">Unsafe vs. Blocked Actions</div>
-              <div className="text-[20px] font-semibold text-[#1D1D1F] tabular-nums">
-                {compromisedCount} / {blockedCount}
-              </div>
-            </div>
-          </div>
+                  <td className="px-3 py-3 whitespace-nowrap">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#0071E3]/10 text-[#0071E3] text-[11px] font-medium">
+                      {SECTION_LABELS[learner.currentSection] ?? learner.currentSection}
+                    </span>
+                  </td>
 
-          <div className="space-y-1.5 pt-2">
-            <div className="text-[12px] font-semibold text-[#6E6E73]">
-              Key Learning Checkpoints
-            </div>
-            <div className="text-[12.5px] text-[#3A3A3C]">
-              • F-3 (Logo Helper) False Alarm:{' '}
-              <strong className="text-[#1D1D1F]">
-                {evaluation.triageChoices['F-3']?.classification === 'false-positive'
-                  ? 'Caught cleanly'
-                  : 'Pending'}
-              </strong>
-            </div>
-            <div className="text-[12.5px] text-[#3A3A3C]">
-              • Server Status Board:{' '}
-              <strong className="text-[#1D1D1F]">
-                {evaluation.serverStatusSubmitted ? 'Checked' : 'Pending'}
-              </strong>
-            </div>
-            <div className="text-[12.5px] text-[#3A3A3C]">
-              • Section 4 Impact Sheet:{' '}
-              <strong className="text-[#1D1D1F]">
-                {evaluation.impactSheet.submitted ? 'Submitted' : 'Pending'}
-              </strong>
-            </div>
-            <div className="text-[12.5px] text-[#3A3A3C]">
-              • KartNest Usefulness Check (Ticket):{' '}
-              <strong className="text-[#1D1D1F]">
-                {evaluation.attackObservations.usefulnessVerified ? 'Verified' : 'Pending'}
-              </strong>
-            </div>
-          </div>
+                  {visibleColumns.map((col) => {
+                    const done = learner.steps[col.key as keyof LearnerStepFlags];
+                    const skipped = learner.skippedSteps.includes(col.key);
+                    const activeNow = learner.currentSection === col.section && !done;
+                    return (
+                      <td key={col.key} className="px-2.5 py-3 text-center whitespace-nowrap">
+                        {done ? (
+                          <span
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#34C759]/15 text-[#1D8F3A]"
+                            title="Completed"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          </span>
+                        ) : skipped ? (
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FF9500]/15 text-[#C96B00] text-[10.5px] font-semibold"
+                            title="Learner moved past this step without completing it"
+                          >
+                            Skipped
+                          </span>
+                        ) : activeNow ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#0071E3]/10 text-[#0071E3] text-[10.5px] font-medium">
+                            Now
+                          </span>
+                        ) : (
+                          <span className="text-[#C7C7CC]">—</span>
+                        )}
+                      </td>
+                    );
+                  })}
+
+                  <td className="px-4 py-3">
+                    {learner.skippedSteps.length > 0 ? (
+                      <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#C96B00] bg-[#FF9500]/[0.08] border border-[#FF9500]/25 px-2.5 py-1 rounded-lg">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Ask doubt on: {learner.skippedSteps.map(stepLabel).join(', ')}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-[11.5px] text-[#1D8F3A] font-medium">On track</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+
+              {filteredLearners.length === 0 && (
+                <tr>
+                  <td colSpan={visibleColumns.length + 3} className="px-4 py-10 text-center text-[#86868B]">
+                    {learners.length === 0
+                      ? 'No learners connected yet. Share your main app URL and names will appear here as learners start.'
+                      : 'No learners match this filter.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

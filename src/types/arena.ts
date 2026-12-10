@@ -211,7 +211,30 @@ export interface ImpactSheetDraft {
   submitted: boolean;
 }
 
+export interface LearnerStepFlags {
+  c2Apps: boolean;
+  c2Findings: boolean;
+  c2Priority: boolean;
+  c2Fix: boolean;
+  c2Servers: boolean;
+  cisoChallenge: boolean;
+  c3Playground: boolean;
+  c3AttackLab: boolean;
+  c3Controls: boolean;
+  enterpriseFinal: boolean;
+}
+
+export interface LearnerProgressRecord {
+  learnerId: string;
+  name: string;
+  currentSection: NavSection;
+  steps: LearnerStepFlags;
+  skippedSteps: string[];
+  updatedAt: string;
+}
+
 export interface LearnerEvaluation {
+  appsExplored?: boolean;
   triageChoices: Record<string, { classification: TriageClassification; justification: string; submitted: boolean }>;
   prioritizedIds: string[];
   prioritySubmitted: boolean;

@@ -7,6 +7,7 @@ import {
   Award,
   Menu,
   Bot,
+  User,
 } from 'lucide-react';
 import { useArena } from '../context/ArenaContext';
 
@@ -25,6 +26,8 @@ export const TopNav: React.FC = () => {
     setCaseStudiesOpen,
     instructorSettings,
     pendingApprovals,
+    learnerProfile,
+    setIsNameModalOpen,
   } = useArena();
 
   const completedCount = missions.filter((m) => m.completed).length;
@@ -99,6 +102,17 @@ export const TopNav: React.FC = () => {
             >
               <Bot className="w-3.5 h-3.5" />
               <span>AI Analyst</span>
+            </button>
+          )}
+
+          {activeSection !== 'instructor' && learnerProfile.name && (
+            <button
+              onClick={() => setIsNameModalOpen(true)}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.04] hover:bg-black/[0.07] text-[12px] font-medium text-[#1D1D1F] transition-colors cursor-pointer max-w-[140px]"
+              title="Edit your display name"
+            >
+              <User className="w-3.5 h-3.5 text-[#0071E3] shrink-0" />
+              <span className="truncate">{learnerProfile.name}</span>
             </button>
           )}
 

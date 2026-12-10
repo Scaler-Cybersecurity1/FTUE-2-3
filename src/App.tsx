@@ -5,6 +5,7 @@ import { TrackSidebar } from './components/TrackSidebar';
 import { Class2AnalystDrawer } from './components/Class2AnalystDrawer';
 import { CaseStudiesModal } from './components/CaseStudiesModal';
 import { ConfettiBurst } from './components/ConfettiBurst';
+import { LearnerNameModal } from './components/LearnerNameModal';
 import { OverviewView } from './views/OverviewView';
 import { EnterpriseView } from './views/EnterpriseView';
 import { C2AppsFilesPage } from './views/class2/C2AppsFilesPage';
@@ -69,6 +70,7 @@ const ArenaShell: React.FC = () => {
         <Class2AnalystDrawer />
       </div>
       <CaseStudiesModal />
+      <LearnerNameModal />
       <ConfettiBurst active={confettiActive} burstKey={confettiKey} bannerText={confettiBanner} />
     </div>
   );

@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  buildLearnerProgressRecord,
+  LEARNER_PROFILE_KEY,
+  syncLearnerProgress,
+} from '../utils/progressTracker';
+import {
   CODE_FILES,
   generate200AppFleet,
   INITIAL_MOCK_DB,
@@ -47,6 +52,11 @@ interface ArenaContextValue {
   setAnalystDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   selectedDefenderAppId: string;
   setSelectedDefenderAppId: (id: string) => void;
+  learnerProfile: { learnerId: string; name: string };
+  setLearnerName: (name: string) => void;
+  isNameModalOpen: boolean;
+  setIsNameModalOpen: (open: boolean) => void;
+  markAppsExplored: () => void;
 
   apps200: EnterpriseApp[];
   files: CodeFile[];
@@ -119,6 +129,7 @@ interface ArenaContextValue {
 }
 
 const initialEvaluation: LearnerEvaluation = {
+  appsExplored: false,
   triageChoices: {},
   prioritizedIds: ['P-1', 'P-2', 'P-3', 'P-4', 'P-5'],
   prioritySubmitted: false,
@@ -232,6 +243,28 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [analystDrawerOpen, setAnalystDrawerOpen] = useState<boolean>(true);
   const [selectedDefenderAppId, setSelectedDefenderAppId] = useState<string>('app-customer-portal');
+  const [learnerProfile, setLearnerProfile] = useState<{ learnerId: string; name: string }>(() => {
+    try {
+      const raw = localStorage.getItem(LEARNER_PROFILE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.learnerId === 'string') {
+          return {
+            learnerId: parsed.learnerId,
+            name: typeof parsed.name === 'string' ? parsed.name : '',
+          };
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    const id =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `lrn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return { learnerId: id, name: '' };
+  });
+  const [isNameModalOpen, setIsNameModalOpen] = useState<boolean>(false);
   const [files, setFiles] = useState<CodeFile[]>(persisted?.files ?? CODE_FILES);
   const [db, setDb] = useState<MockDbRecord[]>(persisted?.db ?? INITIAL_MOCK_DB);
   const [controls, setControls] = useState<AgentControlsConfig>(
@@ -327,6 +360,47 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, 1000);
     return () => window.clearInterval(timer);
   }, [instructorSettings.timerRunning]);
+
+  useEffect(() => {
+    if (learnerProfile.name.trim()) {
+      setIsNameModalOpen(false);
+    }
+  }, [learnerProfile.name]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LEARNER_PROFILE_KEY, JSON.stringify(learnerProfile));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [learnerProfile]);
+
+  useEffect(() => {
+    if (isInstructorUrl || activeSection === 'instructor') return;
+    if (!learnerProfile.name.trim()) return;
+
+    const timer = window.setTimeout(() => {
+      const record = buildLearnerProgressRecord({
+        learnerId: learnerProfile.learnerId,
+        name: learnerProfile.name,
+        currentSection: activeSection,
+        evaluation,
+      });
+      syncLearnerProgress(record);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [learnerProfile, activeSection, evaluation, isInstructorUrl]);
+
+  const setLearnerName = (nextName: string) => {
+    const clean = nextName.replace(/[\r\n<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    setLearnerProfile((prev) => ({ ...prev, name: clean }));
+    if (clean) setIsNameModalOpen(false);
+  };
+
+  const markAppsExplored = () => {
+    setEvaluation((prev) => (prev.appsExplored ? prev : { ...prev, appsExplored: true }));
+  };
 
   const setMode = (nextMode: ArenaMode) => {
     setModeState(nextMode);
@@ -1011,6 +1085,11 @@ export const ArenaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAnalystDrawerOpen,
         selectedDefenderAppId,
         setSelectedDefenderAppId,
+        learnerProfile,
+        setLearnerName,
+        isNameModalOpen,
+        setIsNameModalOpen,
+        markAppsExplored,
         apps200,
         files,
         db,

@@ -20,6 +20,7 @@ export const C2AppsFilesPage: React.FC = () => {
     setSelectedDefenderAppId,
     sendClass2Prompt,
     setAnalystDrawerOpen,
+    markAppsExplored,
   } = useArena();
 
   const defenderApps = useMemo(() => apps200.slice(0, 7), [apps200]);
@@ -38,6 +39,7 @@ export const C2AppsFilesPage: React.FC = () => {
   const activeFile = appFiles.find((f) => f.id === selectedFileId) ?? appFiles[0];
 
   const openApp = (appId: string) => {
+    markAppsExplored();
     setSelectedDefenderAppId(appId);
     const firstFile = files.find((f) => f.appId === appId);
     if (firstFile) setSelectedFileId(firstFile.id);
