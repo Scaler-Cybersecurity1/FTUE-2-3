@@ -1,5 +1,5 @@
 const REDIS_KEY = 'agentsec:arena:learners:v1';
-const TTL_SECONDS = 60 * 60 * 24; // Auto-expire learner roster after 24 hours
+const TTL_SECONDS = 60 * 60 * 24 * 14; // Keep cohort progress for 14 days across Class 2 -> Class 3 sessions
 
 // In-memory fallback when Upstash Redis / Vercel KV is not yet attached
 const memoryStore = new Map();
@@ -159,6 +159,18 @@ export default async function handler(req, res) {
   if (req.method === 'DELETE') {
     if (!isAuthorizedInstructor(req)) {
       return res.status(401).json({ ok: false, error: 'Instructor passcode required.' });
+    }
+
+    const reqUrl = new URL(req.url || '/api/progress', 'http://localhost');
+    const targetId = reqUrl.searchParams.get('learnerId')?.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+    if (targetId) {
+      if (redis) {
+        await redisPipeline(redis, [['HDEL', REDIS_KEY, targetId]]);
+        return res.status(200).json({ ok: true, storageMode: 'redis', deletedId: targetId });
+      }
+      memoryStore.delete(targetId);
+      return res.status(200).json({ ok: true, storageMode: 'memory', deletedId: targetId });
     }
 
     if (redis) {

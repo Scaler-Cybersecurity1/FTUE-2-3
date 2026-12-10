@@ -170,6 +170,32 @@ export async function fetchCohortProgress(passcode: string): Promise<{
   }
 }
 
+export async function removeLearnerFromCohort(
+  passcode: string,
+  learnerId: string
+): Promise<void> {
+  try {
+    const raw = localStorage.getItem(LOCAL_COHORT_KEY);
+    if (raw) {
+      const list: LearnerProgressRecord[] = JSON.parse(raw);
+      localStorage.setItem(
+        LOCAL_COHORT_KEY,
+        JSON.stringify(list.filter((item) => item.learnerId !== learnerId))
+      );
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    await fetch(`/api/progress?learnerId=${encodeURIComponent(learnerId)}`, {
+      method: 'DELETE',
+      headers: { 'x-instructor-passcode': passcode },
+    });
+  } catch {
+    // Ignore offline error
+  }
+}
+
 export async function clearCohortProgress(passcode: string): Promise<void> {
   try {
     localStorage.removeItem(LOCAL_COHORT_KEY);

@@ -17,6 +17,7 @@ import { LearnerProgressRecord, LearnerStepFlags } from '../types/arena';
 import {
   clearCohortProgress,
   fetchCohortProgress,
+  removeLearnerFromCohort,
   SECTION_LABELS,
   TRACKED_STEPS,
 } from '../utils/progressTracker';
@@ -140,6 +141,12 @@ export const InstructorView: React.FC = () => {
     if (!window.confirm('Clear all learner names & progress from the instructor roster?')) return;
     await clearCohortProgress(savedPasscode);
     setLearners([]);
+  };
+
+  const handleRemoveLearner = async (learnerId: string, name: string) => {
+    if (!window.confirm(`Remove "${name}" from the instructor tracker?`)) return;
+    await removeLearnerFromCohort(savedPasscode, learnerId);
+    setLearners((prev) => prev.filter((item) => item.learnerId !== learnerId));
   };
 
   const visibleColumns = useMemo(() => {
@@ -398,6 +405,7 @@ export const InstructorView: React.FC = () => {
                   </th>
                 ))}
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">Doubt Check</th>
+                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">Remove</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.05] bg-white">
@@ -459,12 +467,21 @@ export const InstructorView: React.FC = () => {
                       <span className="text-[11.5px] text-[#1D8F3A] font-medium">On track</span>
                     )}
                   </td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap">
+                    <button
+                      onClick={() => handleRemoveLearner(learner.learnerId, learner.name)}
+                      className="inline-flex items-center justify-center p-1.5 rounded-lg text-[#86868B] hover:text-[#FF3B30] hover:bg-[#FF3B30]/10 transition-colors cursor-pointer"
+                      title={`Remove ${learner.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
                 </tr>
               ))}
 
               {filteredLearners.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length + 3} className="px-4 py-10 text-center text-[#86868B]">
+                  <td colSpan={visibleColumns.length + 4} className="px-4 py-10 text-center text-[#86868B]">
                     {learners.length === 0
                       ? 'No learners connected yet. Share your main app URL and names will appear here as learners start.'
                       : 'No learners match this filter.'}
